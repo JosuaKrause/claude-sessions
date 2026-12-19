@@ -11,4 +11,11 @@ id=$(claude-session-current of "$1") || id=
 [ "$id" != unknown ] || fail "$1 was started, but its id is unknown; find it in: claude agents"
 jq -e --arg id "$id" 'any(.[]; .pid != null and .id == $id)' <<<"$list" >/dev/null ||
   fail "$1 isn't running; to start the missing sessions: claude-autostart start"
-exec claude attach "$id"
+# Ctrl+Z in the session ends "claude attach", but in the list of sessions (←) it suspends it, which without a shell
+# above it (ssh HOST COMMAND) would leave a dead terminal. So run it as a job, and end it when it is suspended.
+set -m
+rc=0
+claude attach "$id" || rc=$?
+stopped=$(jobs -ps)
+[ -n "$stopped" ] || exit "$rc"
+kill -KILL -- "-$stopped"  # only the view; the sessions run elsewhere

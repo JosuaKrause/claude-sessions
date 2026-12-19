@@ -133,9 +133,9 @@ Claude Code isn't needed there. In its terminal:
        alias mybot="ssh -t claudebox '~/.local/bin/claude-session-attach mybot'"
        alias claudebox="ssh claudebox"
 
-Then `mybot` opens the session, and Ctrl+Z brings you back. The `-t` gives it a terminal, and the full path is needed
-because a command given to `ssh` doesn't find `~/.local/bin`. Go by the plain name, as here, and not by the one in
-`claude agents --json`: that one has the start time in it and changes with every start. The shortcut only opens a session
+Then `mybot` opens the session, and Ctrl+Z brings you back, also from the list of sessions (←). The `-t` gives it a
+terminal, and the full path is needed because a command given to `ssh` doesn't find `~/.local/bin`. Go by the plain name,
+as here, and not by the one in `claude agents --json`: that one has the start time in it and changes with every start. The shortcut only opens a session
 that runs, it never starts one; to do that, run `claude-autostart start` on the machine.
 
 ### Be ready for a sudden restart

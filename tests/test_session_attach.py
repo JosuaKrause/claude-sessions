@@ -32,5 +32,24 @@ def test_never_an_old_or_a_stopped_one(home: Home) -> None:
     assert "unknown" in attach(home, old).stderr
 
 
+def test_ends_when_the_view_is_suspended(home: Home) -> None:
+    home.run("claude-session-current", "set", "alpha", "2")
+    home.fake(
+        "claude",
+        """[ $1 != agents ] || exec echo '[{"id": "2", "pid": 2}]'
+kill -STOP $$; echo on""",
+    )
+    r = home.run("claude-session-attach", "alpha")  # a hang would be a timeout
+    assert r.returncode == 0 and r.stdout == ""
+
+
+def test_passes_on_a_failure(home: Home) -> None:
+    home.run("claude-session-current", "set", "alpha", "2")
+    home.fake(
+        "claude", """if [ $1 = agents ]; then echo '[{"id": "2", "pid": 2}]'; else exit 3; fi"""
+    )
+    assert home.run("claude-session-attach", "alpha").returncode == 3
+
+
 def test_needs_a_name(home: Home) -> None:
     assert home.run("claude-session-attach").returncode == 2
