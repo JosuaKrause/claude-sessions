@@ -3,6 +3,9 @@
 Starts the long-running Claude sessions on this machine (homemng, nappy-orchestrator) and gives them a
 maintenance mode.
 
+This is one person's setup for one machine, published as it is. Read the [limitations](#limitations) before
+using it elsewhere.
+
 | File | What it does |
 |---|---|
 | `bin/claude-maintenance` | Maintenance mode on/off, and the hook that tells running sessions |
@@ -15,6 +18,11 @@ maintenance mode.
 What a session is told at its start is in its service file. To add a session, copy a service and a timer,
 change name, folder and prompt, then run `./install.sh` and `claude-autostart on NAME`.
 
+## Requirements
+
+Linux with systemd user services, bash, GNU coreutils, `curl`, `jq`, and a signed-in Claude Code (`claude` in
+`~/.local/bin`) with background sessions (`claude --bg`) and `claude agents --json`. The tests need `uv`.
+
 ## Automatic start
 
     claude-autostart                # status: which sessions start by themselves, and the next look
@@ -22,6 +30,15 @@ change name, folder and prompt, then run `./install.sh` and `claude-autostart on
     claude-autostart off [NAME...]  # stop until switched on again; running sessions keep running
 
 On a new machine: `./install.sh && claude-autostart on`. For a break that ends by itself, use maintenance mode.
+
+### When a session doesn't start
+
+`journalctl --user -u claude-NAME.service` says why. The usual reasons: one is already running, maintenance is on,
+there is no network, or a condition in its service file isn't met:
+
+- homemng doesn't start while `state/STANDBY` exists in its folder.
+- nappy starts only if `~/.config/nappy/orchestrator-here` and its start prompt,
+  `.claude/briefs/autostart-prompt.md` in its folder, exist.
 
 ## Changing something
 
@@ -33,7 +50,7 @@ On a new machine: `./install.sh && claude-autostart on`. For a break that ends b
 Run `./install.sh` after adding a file or changing a unit. The tests use a throwaway home folder and never
 touch the real maintenance state.
 
-Commit every change once it's done. The repo is local, without a remote.
+Commit every change once it's done.
 
 ## Maintenance mode
 
@@ -64,3 +81,35 @@ A project can add its own steps in `.claude/maintenance.md` (optional); they com
 
 **On doesn't mean safe to restart:** wrapping up can take a while, half an hour with many agents. Wait until
 `claude-maintenance status` says that all have paused.
+
+## Limitations
+
+Known, and not being worked on at the moment.
+
+**Tied to this machine**
+- The service files are for two particular projects, with their folders, conditions and start prompts. For
+  another machine, replace them.
+- They also set this machine's `PATH` (with CUDA and WSL folders).
+- Sessions are looked for at startup and every hour; that is fixed in the timers.
+- No macOS (no systemd, other versions of `stat`, `date` and `touch`). Windows only inside WSL.
+- The network check asks `api.anthropic.com` directly, so a setup that reaches Claude another way never starts.
+
+**Starting sessions**
+- One session per project folder: any live session in it, also one started by hand, blocks the automatic start.
+- Made for sessions with a scheduled task. Claude Code stops an idle background session after about an hour, so
+  one without a schedule is started again and again, each time with its start prompt.
+
+**Maintenance mode**
+- It asks, it doesn't force: a session keeps running, and Claude decides how to wrap up.
+- A session hears of a change only with its next prompt. One that gets no prompts is never told.
+- "Told" means that the hook printed the message, "paused" that Claude said so. Neither is checked.
+- Only projects with the hook take part. Other sessions are listed, but "all have paused" ignores them.
+- `claude-maintenance paused` has to be allowed in the project, or the session may wait for permission.
+
+**Depends on Claude Code's details:** the fields of `claude agents --json`, the hook input and
+`CLAUDE_CODE_SESSION_ID`. An update can change them, and the tests wouldn't notice: they use a stand-in for
+`claude`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
