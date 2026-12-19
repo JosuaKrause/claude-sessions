@@ -15,7 +15,7 @@ status() {
   for n in $(names); do
     if is_on "$n"; then
       next=$(systemctl --user show -p NextElapseUSecRealtime --value "claude-$n.timer")
-      echo "$n: on, next look ${next:-unknown}"
+      echo "$n: on, next look ${next:-right now}"  # empty while it is looking
     else echo "$n: off"; fi
   done
   if command -v claude-maintenance >/dev/null && until=$(claude-maintenance active); then
