@@ -10,6 +10,7 @@ project. Please read the [limitations](#limitations) first.
 | `bin/claude-autostart` | Adds, changes and removes sessions, and switches their automatic start on and off |
 | `bin/claude-session-absent` | Run by the services before a start: no second session, none during maintenance |
 | `bin/claude-session-current` | Which sessions count: those the start script started since the last boot |
+| `bin/claude-session-attach` | Opens the current session in the terminal, also for a shortcut on another computer |
 | `bin/claude-start-session` | Starts a background session in a folder once the network is up |
 | `examples/` | The service and timer that `claude-autostart add` starts from |
 | `systemd/` | The service that starts missing sessions at the end of maintenance |
@@ -73,20 +74,25 @@ scheduled work to the new one.
 The sessions run in the background and need none of this. But it lets you see what they do, answer a question or give
 them something new while you're away from the machine.
 
-**On the machine itself:** `claude agents` lists them, and Enter opens one. `claude attach ID` opens one directly. Leaving it
-with Ctrl+Z keeps it running.
+**On the machine itself:** `claude-session-attach mybot` opens the current session `mybot`. `claude agents` lists all, and
+Enter opens one. Leave with Ctrl+Z, or with ← on an empty prompt for the list; either way the session keeps running.
 
 **From your phone or a browser: Remote Control.** It needs no network setup, only a claude.ai subscription, not an API key.
 In `~/.claude/settings.json` (a project's settings can't switch it on):
 
     "remoteControlAtStartup": true
 
-Sessions started from then on show up in the Claude app and on claude.ai/code, under your account only. For one that already
-runs, type `/remote-control` in it.
+Sessions started from then on show up in the Claude app under **Code** and on [claude.ai/code](https://claude.ai/code), with
+their names, under your account only. For one that already runs, type `/remote-control` in it. For a push message when a
+session needs you, allow notifications in the app, and switch on the two **Push when** options in `/config` here.
 
-**From another computer: SSH**, then `claude agents` as above. It needs an SSH server here (on Ubuntu
-`sudo apt install openssh-server`). Use keys instead of passwords, and don't open the port to the internet; a VPN is safer.
-In WSL, also do this, or other devices don't get through to it:
+**From another computer: SSH.** It shows the session as if you sat at the machine. It works in the same network, or from
+anywhere with a VPN; don't open the port to the internet.
+
+#### SSH: on this machine
+
+Install an SSH server (on Ubuntu `sudo apt install openssh-server`). In WSL, also do this, or other devices don't get
+through to it:
 
 1. In `%UserProfile%\.wslconfig`, give WSL the network addresses of Windows (Windows 11 22H2 or later), then run
    `wsl --shutdown` once:
@@ -99,11 +105,38 @@ In WSL, also do this, or other devices don't get through to it:
        New-NetFirewallHyperVRule -Name SSH-WSL -DisplayName 'SSH to WSL' -Direction Inbound -Action Allow `
          -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 22
 
-3. Connect to the address of the Windows PC: `ssh USER@ADDRESS`, with your user name in WSL.
+The address is then that of the Windows PC (`ipconfig`). Have your router always give it the same one.
 
 If the SSH server doesn't start because `Address already in use`, Windows has port 22: its own SSH server, or a forwarding
 rule from before the mirrored network. `netsh interface portproxy show all` lists those, and as administrator
 `netsh interface portproxy delete v4tov4 listenport=22 listenaddress=0.0.0.0` removes one.
+
+#### SSH: on the Mac, or another computer
+
+Claude Code isn't needed there. In its terminal:
+
+1. Create a key, if `~/.ssh/id_ed25519.pub` doesn't exist: `ssh-keygen -t ed25519`.
+2. Name the machine in `~/.ssh/config`, with your user name on it (in WSL, the one in Linux):
+
+       Host claudebox
+         HostName 192.168.1.20
+         User me
+         ConnectTimeout 8
+         ServerAliveInterval 30
+
+   So it says within seconds if the machine is off, and an idle connection isn't dropped.
+3. Let the key in: `ssh-copy-id claudebox`. If the server takes no passwords, that fails; then add the line in
+   `id_ed25519.pub` to `~/.ssh/authorized_keys` on the machine yourself. Once the key works, switch passwords off there:
+   `PasswordAuthentication no` in `/etc/ssh/sshd_config`.
+4. A shortcut for each session, and one for a plain shell, in `~/.zshrc` (`~/.bashrc` on Linux):
+
+       alias mybot="ssh -t claudebox '~/.local/bin/claude-session-attach mybot'"
+       alias claudebox="ssh claudebox"
+
+Then `mybot` opens the session, and Ctrl+Z brings you back. The `-t` gives it a terminal, and the full path is needed
+because a command given to `ssh` doesn't find `~/.local/bin`. Go by the plain name, as here, and not by the one in
+`claude agents --json`: that one has the start time in it and changes with every start. The shortcut only opens a session
+that runs, it never starts one; to do that, run `claude-autostart start` on the machine.
 
 ### Be ready for a sudden restart
 

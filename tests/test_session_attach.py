@@ -1,0 +1,36 @@
+import json
+import subprocess
+
+from conftest import Home, needs_jq
+
+pytestmark = needs_jq
+
+
+def attach(home: Home, *sessions: dict[str, object]) -> subprocess.CompletedProcess[str]:
+    (home.path / "sessions.json").write_text(json.dumps(sessions))
+    home.fake(
+        "claude", f"if [ $1 = agents ]; then cat '{home.path}/sessions.json'; else echo \"$*\"; fi"
+    )
+    return home.run("claude-session-attach", "alpha")
+
+
+def test_opens_the_current_session_whatever_it_is_called(home: Home) -> None:
+    home.run("claude-session-current", "set", "alpha", "2")
+    old = {"id": "1", "name": "alpha", "pid": 1}
+    assert (
+        attach(home, old, {"id": "2", "name": "alpha 2026-12-19", "pid": 2}).stdout == "attach 2\n"
+    )
+
+
+def test_never_an_old_or_a_stopped_one(home: Home) -> None:
+    old = {"id": "1", "name": "alpha", "pid": 1}
+    assert attach(home, old).returncode == 1
+    home.run("claude-session-current", "set", "alpha", "2")
+    r = attach(home, old, {"id": "2"})
+    assert r.returncode == 1 and r.stdout == "" and "isn't running" in r.stderr
+    home.run("claude-session-current", "set", "alpha", "unknown")
+    assert "unknown" in attach(home, old).stderr
+
+
+def test_needs_a_name(home: Home) -> None:
+    assert home.run("claude-session-attach").returncode == 2

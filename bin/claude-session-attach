@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# usage: claude-session-attach NAME
+# Opens the current session NAME (claude-session-current) in this terminal; leaving it keeps it running. Never
+# starts one. Made for a shortcut on another computer: ssh -t HOST '~/.local/bin/claude-session-attach NAME'
+set -euo pipefail
+[ $# -eq 1 ] || { sed -n '2,4s/^# //p' "$0" >&2; exit 2; }
+export PATH="$HOME/.local/bin:$PATH"  # a command given to ssh doesn't get it
+fail() { echo "$1" >&2; exit 1; }
+list=$(claude agents --json) || fail "cannot list the sessions"
+id=$(claude-session-current of "$1") || id=
+[ "$id" != unknown ] || fail "$1 was started, but its id is unknown; find it in: claude agents"
+jq -e --arg id "$id" 'any(.[]; .pid != null and .id == $id)' <<<"$list" >/dev/null ||
+  fail "$1 isn't running; to start the missing sessions: claude-autostart start"
+exec claude attach "$id"
