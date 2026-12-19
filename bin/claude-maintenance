@@ -2,35 +2,31 @@
 # usage: claude-maintenance on [HOURS] | off | status | active
 # While on, the services don't start the sessions (claude-session-absent). It ends by itself after HOURS
 # (default 4), also across reboots; at the end, or at 'off', the missing sessions are started.
-# Running sessions keep running; those of projects with the hook below are told when it starts and ends.
+# Running sessions keep running; those of projects with the hook below are told to pause.
 # active: for scripts; exit 0 and print the end time while on, 1 otherwise.
 # hook: for a project's .claude/settings.json (see README.md), not to be run by hand.
 #
-# The flag file holds the window's id (its start); its modification time is the end time. A change is
-# "on:ID" or "off:ID"; sessions/SESSION_ID holds the last one that session was told.
+# The flag file's modification time is the end time.
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 flag="$HOME/.config/claude-maintenance"
-dir="$HOME/.local/state/claude-maintenance/sessions"
 end_timer="$HOME/.config/systemd/user/claude-maintenance-end.timer"
 active() { [ -e "$flag" ] && [ "$(stat -c %Y "$flag")" -gt "$(date +%s)" ]; }
 end() { date -r "$flag" '+%a %F %H:%M'; }
-window() { local id=; [ -e "$flag" ] && id=$(cat "$flag"); echo "${id:-0}"; }
-change() { if active; then echo "on:$(window)"; else echo "off:$(window)"; fi; }
-# write FILE TEXT [TOUCH_DATE]: in one step, and on disk before a restart can lose it
-write() { printf '%s\n' "$2" >"$1.new.$$"; touch -d "${3:-now}" "$1.new.$$"; sync "$1.new.$$"; mv "$1.new.$$" "$1"; }
 
 # At the end time, start the missing sessions. Persistent: also if the machine was off at that moment.
 arm_end() {
   mkdir -p "${end_timer%/*}"
-  write "$end_timer" "[Unit]
+  cat >"$end_timer" <<EOF
+[Unit]
 Description=End of Claude maintenance (written by claude-maintenance on)
 [Timer]
 OnCalendar=@$(($(stat -c %Y "$flag") + 1))
 AccuracySec=1s
 Persistent=true
 [Install]
-WantedBy=timers.target"
+WantedBy=timers.target
+EOF
   systemctl --user daemon-reload
   systemctl --user enable --quiet claude-maintenance-end.timer
   systemctl --user restart claude-maintenance-end.timer
@@ -43,73 +39,26 @@ disarm_end() {
   systemctl --user daemon-reload
 }
 
-# The Claude process this hook belongs to: the first ancestor that isn't a shell.
-owner() {
-  local p=$PPID
-  while [[ $(cat "/proc/$p/comm") =~ ^(sh|bash|dash)$ ]]; do p=$(awk '/^PPid:/ {print $2}' "/proc/$p/status"); done
-  echo "$p"
-}
-
-# Runs in the background of a session (asyncRewake) and waits for a change. Exit 2 wakes the session with
-# what is on stderr; then the next Stop event starts a new one.
-hook() {
-  local input id event file told now waiting
-  input=$(cat)
-  id=$(jq -r '.session_id // empty' <<<"$input"); event=$(jq -r '.hook_event_name // empty' <<<"$input")
-  [[ $id =~ ^[A-Za-z0-9-]+$ ]] || exit 0
-  mkdir -p "$dir"; find "$dir" -type f -mtime +30 -delete
-  file="$dir/$id"
-  told=$(cat "$file" 2>/dev/null || true)
-  # a started, resumed or compacted session may not know (any more) that maintenance is on
-  if [ "$event" = SessionStart ] && active; then told=; fi
-  # the newest one waits, an older one of the same process ends (its session id changes with /clear)
-  waiting="$dir/${CLAUDE_MAINTENANCE_OWNER:-$(owner)}.pid"
-  echo $$ >"$waiting"
-  while [ "$(cat "$waiting" 2>/dev/null)" = $$ ]; do
-    now=$(change)
-    if [ "$now" != "$told" ]; then
-      write "$file" "$now"
-      if [[ $now == on:* ]]; then
-        echo "Maintenance is on until $(end). Wrap up what you are doing, commit, bring your handoff notes up" \
-          "to date, then pause: start nothing new and skip scheduled checks until you are told that it is" \
-          "over. What the user asks for directly still gets done. Nothing to check or confirm." >&2
-        exit 2
-      elif [[ $told == on:* ]]; then
-        echo "Maintenance is over. Resume your normal work, including what was skipped meanwhile." >&2
-        exit 2
-      fi
-      told=$now  # off before and off now: nothing to tell
-    fi
-    sleep "${CLAUDE_MAINTENANCE_POLL_S:-5}"
-  done
-}
-
-# The running sessions with the hook, and whether they have been told that maintenance is on.
-sessions() {
-  local live f told; live=$(claude agents --json 2>/dev/null) || return 0
-  for f in "$dir"/*; do
-    [[ -f $f && ${f##*/} != *.* ]] || continue
-    if [ "$(cat "$f")" = "$(change)" ]; then told="told"; else told="not told yet"; fi
-    jq -r --arg id "${f##*/}" --arg told "$told" \
-      '.[] | select(.pid != null and .sessionId == $id) | "  \(.name // $id): \($told), \(.status // "?")"' <<<"$live"
-  done
-}
-
 case "${1:-status}" in
   on)
     hours=${2:-4}
     [[ $hours =~ ^[1-9][0-9]{0,3}$ ]] || { echo "HOURS must be a whole number from 1 to 9999" >&2; exit 2; }
-    if active; then id=$(window); else id=$(date +%s); fi  # a new end time is the same window
-    write "$flag" "$id" "+$hours hours"
+    touch -d "+$hours hours" "$flag"
     arm_end
+    sync "$flag" "$end_timer"  # a restart right after this must not lose it
     echo "maintenance on until $(end); running sessions keep running, and are told to pause" ;;
   off)
-    if active; then write "$flag" "$(window)" "1 second ago"; fi
+    rm -f "$flag"
     disarm_end
     claude-autostart start
     echo "maintenance off; starting the sessions that are not running (if their claude-autostart is on)" ;;
-  status) if active; then echo "maintenance on until $(end)"; sessions; else echo "maintenance off"; fi ;;
+  status) if active; then echo "maintenance on until $(end)"; else echo "maintenance off"; fi ;;
   active) active && end ;;
-  hook) hook ;;
+  hook)
+    if active; then
+      echo "Maintenance is on until $(end). Wrap up what you are doing, commit, bring your handoff notes up to" \
+        "date, then pause: start nothing new and skip scheduled checks. What the user asks for directly still" \
+        "gets done. It is over once this line no longer comes with a prompt."
+    fi ;;
   *) sed -n '2,7s/^# //p' "$0" >&2; exit 2 ;;
 esac

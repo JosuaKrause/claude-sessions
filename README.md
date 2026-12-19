@@ -39,21 +39,18 @@ Commit every change once it's done. The repo is local, without a remote.
 
     claude-maintenance on [HOURS]   # 4 by default; ends by itself, also across reboots
     claude-maintenance off
-    claude-maintenance status       # also: which running sessions have been told, and who is still busy
+    claude-maintenance status
 
 While it's on, no session is started. When it ends, by `off` or by time, the missing sessions are started if
 their automatic start is on; for the end by time, `on` writes `claude-maintenance-end.timer`.
 
 ### Telling running sessions
 
-A project whose sessions should pause has this in its `.claude/settings.json`, for both events:
+A project whose sessions should pause has this hook in its `.claude/settings.json`:
 
-    "SessionStart": [{"hooks": [{"type": "command", "asyncRewake": true, "timeout": 86400,
-      "command": "[ ! -x ~/.local/bin/claude-maintenance ] || exec ~/.local/bin/claude-maintenance hook"}]}],
-    "Stop": [ the same ]
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 10,
+      "command": "[ ! -x ~/.local/bin/claude-maintenance ] || ~/.local/bin/claude-maintenance hook"}]}]
 
-Claude does nothing for it. The hook waits in the background of the session, looking at the flag file every 5
-seconds, and ends with the session. When maintenance starts or ends, it exits with code 2, and Claude Code passes
-its message to Claude, waking an idle session. Each change is told once per session; one that came while
-the session was stopped is told when it resumes. A session that starts, resumes or is compacted while maintenance is
-on is told (again), also after `/clear`. Sessions of other projects hear nothing.
+With every prompt (a message, a scheduled check, a finished background task) it tells Claude that maintenance is on
+and to pause, outside the chat. It says nothing otherwise. Nothing is remembered, so a restart, `/clear` or a new
+session changes nothing. An idle session hears of it at its next prompt. Sessions of other projects hear nothing.

@@ -1,9 +1,7 @@
-import json
 import os
 import shutil
 import subprocess
 import time
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -38,9 +36,7 @@ esac""",
             **os.environ,
             "HOME": str(path),
             "PATH": f"{self.bin}:{os.environ['PATH']}",
-            "CLAUDE_MAINTENANCE_POLL_S": "0.05",
         }
-        self.started: list[subprocess.Popen[str]] = []
 
     def fake(self, name: str, body: str) -> None:
         f = self.bin / name
@@ -59,19 +55,6 @@ esac""",
     def maintenance(self, *args: str) -> subprocess.CompletedProcess[str]:
         return self.run("claude-maintenance", *args)
 
-    def hook(self, session: str, event: str = "Stop", process: str = "") -> subprocess.Popen[str]:
-        """Start the hook as Claude Code does: JSON on stdin, then left running."""
-        cmd = [str(self.bin / "claude-maintenance"), "hook"]
-        pipe = subprocess.PIPE
-        env = {**self.env, "CLAUDE_MAINTENANCE_OWNER": process or f"process-of-{session}"}
-        p = subprocess.Popen(cmd, env=env, stdin=pipe, stderr=pipe, text=True)
-        assert p.stdin
-        p.stdin.write(json.dumps({"session_id": session, "hook_event_name": event}))
-        p.stdin.close()
-        p.stdin = None
-        self.started.append(p)
-        return p
-
     def run_out(self) -> None:
         """Let the maintenance window end by time."""
         past = time.time() - 5
@@ -79,11 +62,8 @@ esac""",
 
 
 @pytest.fixture
-def home(tmp_path: Path) -> Iterator[Home]:
-    h = Home(tmp_path)
-    yield h
-    for p in h.started:
-        p.kill()
+def home(tmp_path: Path) -> Home:
+    return Home(tmp_path)
 
 
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq")
