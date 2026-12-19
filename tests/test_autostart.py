@@ -1,5 +1,7 @@
+import json
+
 import pytest
-from conftest import Home
+from conftest import Home, needs_jq
 
 
 def test_on_and_off_for_all_or_one(home: Home) -> None:
@@ -54,11 +56,7 @@ def test_add_update_remove(home: Home) -> None:
         (home.path / name).mkdir()
     one, two = str(home.path / "one"), str(home.path / "two")
     r = home.run("claude-autostart", "add", "bot", one, """It's "5%" of $HOME\\x\nnext""")
-    assert (
-        r.returncode == 0
-        and "bot: on, next look tomorrow" in r.stdout
-        and "add the hook" in r.stdout
-    )
+    assert r.returncode == 0 and "bot: on, next look tomorrow" in r.stdout
     start = f'/claude-start-session bot "{one}" "It\'s \\"5%%\\" of $$HOME\\\\x\\nnext"\n'
     assert service(home, "bot").endswith(start) and "NAME" not in service(home, "bot")
     assert f'/claude-session-absent bot "{one}"\n' in service(home, "bot")
@@ -98,3 +96,33 @@ def test_wrong_input_changes_nothing(home: Home, args: list[str]) -> None:
     before = sorted(units.iterdir())
     assert home.run("claude-autostart", *args).returncode == 2
     assert sorted(units.iterdir()) == before and home.calls("enable") == []
+
+
+def hooks(home: Home) -> dict[str, object]:
+    settings = json.loads((home.path / "bot/.claude/settings.local.json").read_text())
+    return {k: [h["hooks"][0]["command"] for h in v] for k, v in settings["hooks"].items()}
+
+
+@needs_jq
+def test_add_puts_the_maintenance_hook_into_the_project_once(home: Home) -> None:
+    folder = home.path / "bot"
+    (folder / ".claude").mkdir(parents=True)
+    mine = {"hooks": [{"type": "command", "command": "mine"}]}
+    settings = folder / ".claude/settings.local.json"
+    settings.write_text(json.dumps({"model": "x", "hooks": {"SessionStart": [mine]}}))
+    home.run("claude-autostart", "add", "bot", str(folder), "go")
+    hook = "[ ! -x ~/.local/bin/claude-maintenance ] || ~/.local/bin/claude-maintenance hook"
+    assert hooks(home) == {"SessionStart": ["mine", hook], "UserPromptSubmit": [hook]}
+    assert json.loads(settings.read_text())["model"] == "x"
+    home.run("claude-autostart", "update", "bot", str(folder), "go on")
+    assert hooks(home)["UserPromptSubmit"] == [hook]
+
+
+@needs_jq
+def test_add_leaves_unreadable_settings_alone(home: Home) -> None:
+    settings = home.path / "bot/.claude/settings.local.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text("{ broken")
+    r = home.run("claude-autostart", "add", "bot", str(home.path / "bot"), "go")
+    assert r.returncode == 0 and "could not add the maintenance hook" in r.stderr
+    assert settings.read_text() == "{ broken"

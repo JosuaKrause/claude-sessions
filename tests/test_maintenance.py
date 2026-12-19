@@ -1,4 +1,5 @@
 import os
+import subprocess
 import time
 
 import pytest
@@ -116,18 +117,18 @@ def test_status_shows_every_session(home: Home) -> None:
     home.live({"sessionId": "a"}, {"sessionId": "bbb", "cwd": worktree, "status": "busy"})
     assert status(home) == ["💤 a    idle", "🟢 bbb  working"]
     home.maintenance("on")
-    assert status(home) == ["📨 a    not told yet", "📨 bbb  not told yet"]
+    assert status(home) == ["🔴 a    not told yet", "🔴 bbb  not told yet"]
     home.hook("a")
     home.hook("bbb")
     assert home.paused("bbb") == ""
-    assert status(home) == ["⏳ a    wrapping up", "⏳ bbb  paused, still busy"]
+    assert status(home) == ["🟡 a    told, idle, not paused yet", "🟡 bbb  paused, finishing up"]
     home.paused("a")
     home.live({"sessionId": "a"}, {"sessionId": "bbb"})
-    assert status(home) == ["✅ a    paused", "✅ bbb  paused", "all have paused"]
+    assert status(home) == ["🟢 a    paused", "🟢 bbb  paused", "all that take part have paused"]
     assert home.hook("a") == ""  # a paused session isn't told again
     home.maintenance("off")
     assert home.hook("a") == OVER
-    assert status(home) == ["💤 a    idle", "📨 bbb  not told yet that it's over"]
+    assert status(home) == ["💤 a    idle", "🟡 bbb  not told yet that it's over"]
 
 
 @needs_jq
@@ -141,7 +142,34 @@ def test_wait_until_all_have_paused(home: Home) -> None:
     home.fake("sleep", "CLAUDE_CODE_SESSION_ID=a claude-maintenance paused")
     r = home.maintenance("wait")
     assert r.returncode == 0
-    assert r.stdout == "  ⏳ a  wrapping up\n  ✅ a  paused\nall have paused\n"
+    assert (
+        r.stdout
+        == "  🟡 a  told, idle, not paused yet\n  🟢 a  paused\nall that take part have paused\n"
+    )
+
+
+@needs_jq
+def test_wait_blinks_in_a_terminal(home: Home) -> None:
+    home.live({"sessionId": "a", "status": "busy"})
+    home.maintenance("on")
+    home.hook()
+    home.fake(
+        "sleep",
+        """CLAUDE_CODE_SESSION_ID=a claude-maintenance paused
+sed -i 's/busy/idle/' "$HOME/.local/bin/claude\"""",
+    )
+    ours, theirs = os.openpty()
+    subprocess.run(
+        [home.bin / "claude-maintenance", "wait"],
+        env=home.env,
+        stdout=theirs,
+        check=True,
+        timeout=20,
+    )
+    os.close(theirs)
+    out = os.read(ours, 65536).decode()
+    assert "  🟡 a  wrapping up" in out and "     a  wrapping up" in out
+    assert "  🟢 a  paused" in out and "\x01" not in out and out.endswith("\x1b[?7h\x1b[?25h")
 
 
 @needs_jq
@@ -169,9 +197,9 @@ def test_a_pause_counts_for_its_window_only(home: Home) -> None:
     home.paused()
     home.run_out()
     home.maintenance("on")
-    assert status(home) == ["📨 a  not told yet"]
+    assert status(home) == ["🔴 a  not told yet"]
     assert home.hook() != ""
-    assert status(home) == ["⏳ a  wrapping up"]
+    assert status(home) == ["🟡 a  told, idle, not paused yet"]
 
 
 @needs_jq
@@ -190,7 +218,7 @@ def test_other_sessions_do_not_hold_it_up(home: Home) -> None:
     )
     assert status(home) == ["🟢 by hand  working"]
     home.maintenance("on")
-    assert status(home) == ["➖ by hand  not part of it", "all have paused"]
+    assert status(home) == ["🔴 by hand  working, not part of it", "all that take part have paused"]
 
 
 def test_paused_is_for_claude(home: Home) -> None:

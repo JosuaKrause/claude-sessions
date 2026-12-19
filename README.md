@@ -24,9 +24,8 @@ Linux with systemd user services, bash, GNU coreutils, `curl`, `jq`, and a signe
     ./install.sh
     claude-autostart add mybot ~/workspace/mybot "Read TASKS.md and follow it."
 
-That starts the session `mybot` now and whenever it's gone. If it should pause for maintenance, add
-[the hook](#telling-running-sessions) to its project. For sessions to start at boot, before you sign in, run
-`loginctl enable-linger` once.
+That starts the session `mybot` now and whenever it's gone, and lets the sessions of that project pause for
+maintenance. For sessions to start at boot, before you sign in, run `loginctl enable-linger` once.
 
 ## Sessions
 
@@ -60,18 +59,27 @@ there is no network, or a condition in its service file isn't met.
     claude-maintenance wait         # until all have paused; fails if maintenance is off or ends
 
     $ claude-maintenance status
+    maintenance off
+      🟢 mybot     working
+      💤 reviewer  idle
+
+    $ claude-maintenance status
     maintenance on until Sat 2026-12-19 10:35
-      ✅ mybot     paused
-      ⏳ reviewer  wrapping up
-      📨 research  not told yet
-      ➖ scratch   not part of it
+      🟢 mybot     paused
+      🟡 reviewer  wrapping up
+      🔴 research  not told yet
+      💤 scratch   idle, not part of it
+
+In a terminal, `wait` keeps the list up to date, and the yellow dot of a session that is still busy blinks.
 
 While it's on, no session is started. When it ends, by `off` or by time, the missing sessions are started if
 their automatic start is on; for the end by time, `on` writes `claude-maintenance-end.timer`.
 
 ### Telling running sessions
 
-A project whose sessions should pause has this hook in its `.claude/settings.json` (or `settings.local.json`):
+A project whose sessions should pause has a hook. `claude-autostart add` puts it into the project's
+`.claude/settings.local.json`, as `UserPromptSubmit` and `SessionStart`; `remove` leaves it there. By hand, also for
+a project without an automatic start:
 
     "UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 10,
       "command": "[ ! -x ~/.local/bin/claude-maintenance ] || ~/.local/bin/claude-maintenance hook"}]}]
@@ -118,7 +126,7 @@ Known, and not being worked on at the moment.
 - It asks, it doesn't force: a session keeps running, and Claude decides how to wrap up.
 - A session hears of a change only with its next prompt. One that gets no prompts is never told.
 - "Told" means that the hook printed the message, "paused" that Claude said so. Neither is checked.
-- Only projects with the hook take part. Other sessions are listed, but "all have paused" ignores them.
+- Only projects with the hook take part. Other sessions are listed, but `wait` ignores them.
 - `claude-maintenance paused` has to be allowed in the project, or the session may wait for permission.
 
 **Depends on Claude Code's details:** the fields of `claude agents --json`, the hook input and

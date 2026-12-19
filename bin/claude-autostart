@@ -4,7 +4,7 @@
 # Sets up or stops the automatic start of the Claude sessions (after a boot, then hourly).
 # on: also starts a missing session right away. off: running sessions keep running. Without NAME: all.
 # start: start missing sessions now, where the automatic start is on.
-# add: a new session, switched on. update: for the next start; without FOLDER and PROMPT in an editor.
+# add: a new session, switched on, with the maintenance hook in its project. update: for the next start; without FOLDER and PROMPT in an editor.
 # remove: no automatic start any more; a running session keeps running.
 # For a break that ends by itself use claude-maintenance.
 #
@@ -64,7 +64,21 @@ with() {
   done
 }
 folder() { (cd "$1" 2>/dev/null && pwd -P) || fail "no such folder: $1"; }
-mentions_hook() { grep -qs 'claude-maintenance hook' "$1"/.claude/settings{,.local}.json; }
+# Lets the sessions of a project pause for maintenance. In the local settings: they aren't committed.
+add_hook() {
+  local settings="$1/.claude/settings.local.json" new
+  if grep -qs 'claude-maintenance hook' "$1"/.claude/settings{,.local}.json; then return; fi
+  mkdir -p "$1/.claude"
+  # shellcheck disable=SC2016
+  if new=$( { if [ -s "$settings" ]; then cat "$settings"; else echo '{}'; fi; } | jq '
+      [{hooks: [{type: "command", timeout: 10,
+        command: "[ ! -x ~/.local/bin/claude-maintenance ] || ~/.local/bin/claude-maintenance hook"}]}] as $hook
+      | .hooks.UserPromptSubmit += $hook | .hooks.SessionStart += $hook'); then
+    printf '%s\n' "$new" >"$settings"
+    echo "added the maintenance hook to $settings"
+  else echo "could not add the maintenance hook to $settings; see README.md" >&2
+  fi
+}
 
 add() {
   local name=$1 dir prompt=$3 service="$units/claude-$1.service"
@@ -75,9 +89,9 @@ add() {
   mkdir -p "$units"
   sed "s/NAME/$name/g" "$examples/claude-NAME.service" | with "$name" "$dir" "$prompt" >"$service"
   sed "s/NAME/$name/g" "$examples/claude-NAME.timer" >"$units/claude-$name.timer"
+  add_hook "$dir"  # before the start: a session reads its hooks then
   systemctl --user daemon-reload
   on "$name"
-  mentions_hook "$dir" || echo "to let it pause for maintenance, add the hook to $dir/.claude/settings.json (README.md)"
 }
 update() {
   local name=$1 dir service="$units/claude-$1.service" session
@@ -90,6 +104,7 @@ update() {
   [ -n "$session" ] || fail "$service doesn't run claude-start-session; change it by hand"
   with "$session" "$dir" "$3" <"$service" >"$service.new"
   mv -T "$service.new" "$service"
+  add_hook "$dir"
   systemctl --user daemon-reload
   echo "$name: updated for its next start; a running session goes on as it is"
 }
