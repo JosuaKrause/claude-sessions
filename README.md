@@ -46,7 +46,7 @@ their automatic start is on; for the end by time, `on` writes `claude-maintenanc
 
 ### Telling running sessions
 
-A project whose sessions should pause has this hook in its `.claude/settings.json`:
+A project whose sessions should pause has this hook in its `.claude/settings.json` (or `settings.local.json`):
 
     "UserPromptSubmit": [{"hooks": [{"type": "command", "timeout": 10,
       "command": "[ ! -x ~/.local/bin/claude-maintenance ] || ~/.local/bin/claude-maintenance hook"}]}]
@@ -54,3 +54,8 @@ A project whose sessions should pause has this hook in its `.claude/settings.jso
 With every prompt (a message, a scheduled check, a finished background task) it tells Claude that maintenance is on
 and to pause, outside the chat. It says nothing otherwise. Nothing is remembered, so a restart, `/clear` or a new
 session changes nothing. An idle session hears of it at its next prompt. Sessions of other projects hear nothing.
+
+A project can add its own steps in `.claude/maintenance.md` (optional; keep it short, it comes with every prompt).
+
+**On doesn't mean safe to restart:** wrapping up can take a while, half an hour with many agents. Each session says in
+its chat when it has paused.

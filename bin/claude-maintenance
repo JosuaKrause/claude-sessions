@@ -46,7 +46,8 @@ case "${1:-status}" in
     touch -d "+$hours hours" "$flag"
     arm_end
     sync "$flag" "$end_timer"  # a restart right after this must not lose it
-    echo "maintenance on until $(end); running sessions keep running, and are told to pause" ;;
+    echo "maintenance on until $(end); running sessions are told to pause with their next prompt"
+    echo "before you restart the machine, wait until each says in its chat that it has paused" ;;
   off)
     rm -f "$flag"
     disarm_end
@@ -56,9 +57,10 @@ case "${1:-status}" in
   active) active && end ;;
   hook)
     if active; then
-      echo "Maintenance is on until $(end). Wrap up what you are doing, commit, bring your handoff notes up to" \
-        "date, then pause: start nothing new and skip scheduled checks. What the user asks for directly still" \
-        "gets done. It is over once this line no longer comes with a prompt."
+      echo "Maintenance is on until $(end): wrap up, commit, then pause. Only what the user asks for directly still" \
+        "gets done; a scheduled prompt gets a one-line answer. A prompt without this line means it is over: resume."
+      steps="${CLAUDE_PROJECT_DIR:-.}/.claude/maintenance.md"
+      if [ -r "$steps" ]; then cat "$steps"; fi
     fi ;;
   *) sed -n '2,7s/^# //p' "$0" >&2; exit 2 ;;
 esac

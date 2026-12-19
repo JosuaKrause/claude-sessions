@@ -39,6 +39,16 @@ def test_the_hook_speaks_only_while_on(home: Home) -> None:
     assert hook() == ""
 
 
+def test_a_project_can_add_its_own_steps(home: Home) -> None:
+    steps = home.path / "project/.claude/maintenance.md"
+    steps.parent.mkdir(parents=True)
+    steps.write_text("Stop every agent.\n")
+    home.env["CLAUDE_PROJECT_DIR"] = str(home.path / "project")
+    assert home.maintenance("hook").stdout == ""
+    home.maintenance("on")
+    assert home.maintenance("hook").stdout.endswith("over: resume.\nStop every agent.\n")
+
+
 @pytest.mark.parametrize("args", ["on 0", "on x", "nope"])
 def test_refuses_bad_arguments(home: Home, args: str) -> None:
     assert home.maintenance(*args.split()).returncode == 2

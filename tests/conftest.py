@@ -32,8 +32,9 @@ case $1 in
   enable) touch "$t" ;; disable) rm "$t" ;; is-enabled) [ -e "$t" ] ;; show) echo tomorrow ;;
 esac""",
         )
+        inherited = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
         self.env = {
-            **os.environ,
+            **inherited,
             "HOME": str(path),
             "PATH": f"{self.bin}:{os.environ['PATH']}",
         }
