@@ -8,7 +8,8 @@ def test_on_and_off_for_all_or_one(home: Home) -> None:
     assert home.calls("enable")[0] == f"enable --now {REPO}/systemd/claude-homemng.timer"
     out = home.run("claude-autostart", "off", "nappy").stdout
     assert out == "homemng: on, next look tomorrow\nnappy: off\n"
-    assert home.calls("disable") == ["disable --now claude-nappy.timer"]
+    assert home.calls("stop") == ["stop claude-nappy.timer"]
+    assert home.calls("disable") == ["disable claude-nappy.timer"]
 
 
 def test_off_twice_is_fine(home: Home) -> None:

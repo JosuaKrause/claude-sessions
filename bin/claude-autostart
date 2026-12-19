@@ -32,7 +32,13 @@ case $command in
   status) status ;;
   # by path: 'disable' also removes the link to a timer that lives outside systemd's own folders
   on) for n in "${chosen[@]}"; do systemctl --user enable --now "$units/claude-$n.timer"; done; status ;;
-  off) for n in "${chosen[@]}"; do if is_on "$n"; then systemctl --user disable --now "claude-$n.timer"; fi; done
+  off)  # stop first: 'disable --now' removes the file before stopping, and the timer ends up "failed"
+    for n in "${chosen[@]}"; do
+      if is_on "$n"; then
+        systemctl --user stop "claude-$n.timer"
+        systemctl --user disable "claude-$n.timer"
+      fi
+    done
     status ;;
   start) for n in "${chosen[@]}"; do if is_on "$n"; then systemctl --user start --no-block "claude-$n.service"; fi; done ;;
   *) sed -n '2,8s/^# //p' "$0" >&2; exit 2 ;;
