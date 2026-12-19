@@ -53,7 +53,8 @@ A project whose sessions should pause has this hook in its `.claude/settings.jso
 
 It tells Claude once that maintenance is on (at the session's next prompt: a message, a scheduled check, a finished
 background task) and once that it's over, outside the chat; with any other prompt it prints nothing. A marker file per
-told session in `~/.local/state/claude-maintenance/told/` is all it remembers. A new session, also after `/clear`, has none
+told session in `~/.local/state/claude-maintenance/told/`, with the window's id, is all it remembers: if one window
+ended and another began since the last prompt, the new one is told. A new session, also after `/clear`, has none
 and is told. The same command as a `SessionStart` hook tells a session again after it was resumed or compacted.
 Sessions of other projects hear nothing.
 

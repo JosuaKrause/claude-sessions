@@ -6,11 +6,11 @@
 # active: for scripts; exit 0 and print the end time while on, 1 otherwise.
 # hook: for a project's .claude/settings.json (see README.md), not to be run by hand.
 #
-# The flag file's modification time is the end time.
+# The flag file's modification time is the end time; its content is the window's id (when it was started).
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 flag="$HOME/.config/claude-maintenance"
-told="$HOME/.local/state/claude-maintenance/told"  # a file for each session told that it is on
+told="$HOME/.local/state/claude-maintenance/told"  # a file for each session told that it is on, with the window's id
 end_timer="$HOME/.config/systemd/user/claude-maintenance-end.timer"
 active() { [ -e "$flag" ] && [ "$(stat -c %Y "$flag")" -gt "$(date +%s)" ]; }
 end() { date -r "$flag" '+%a %F %H:%M'; }
@@ -40,7 +40,8 @@ disarm_end() {
   systemctl --user daemon-reload
 }
 
-# Tells a session once that maintenance is on and once that it is over; nothing with any other prompt.
+# Tells a session once for each window that maintenance is on, and once that it is over; nothing with any
+# other prompt. One window can end and the next begin between two prompts: then the new one is told.
 hook() {
   local id= event= marker steps
   if [ ! -t 0 ]; then
@@ -50,8 +51,8 @@ hook() {
   marker="$told/$id"
   if active; then
     # at a SessionStart always: a resumed or compacted session may not know it any more
-    if [ -e "$marker" ] && [ "$event" != SessionStart ]; then return; fi
-    mkdir -p "$told"; touch "$marker"
+    if [ "$event" != SessionStart ] && [ -e "$marker" ] && cmp -s "$flag" "$marker"; then return; fi
+    mkdir -p "$told"; cat "$flag" >"$marker"
     echo "Maintenance until $(date -r "$flag" '+%a %H:%M'): wrap up, commit, pause; start nothing new unless the" \
       "user asks, until told it's over."
     steps="${CLAUDE_PROJECT_DIR:-.}/.claude/maintenance.md"
@@ -66,6 +67,7 @@ case "${1:-status}" in
   on)
     hours=${2:-4}
     [[ $hours =~ ^[1-9][0-9]{0,3}$ ]] || { echo "HOURS must be a whole number from 1 to 9999" >&2; exit 2; }
+    if ! active; then date +%s%N >"$flag"; fi  # a new end time is the same window
     touch -d "+$hours hours" "$flag"
     arm_end
     if [ -d "$told" ]; then find "$told" -type f -mtime +7 -delete; fi  # sessions that never came back

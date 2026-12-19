@@ -50,6 +50,28 @@ def test_each_session_is_told_once_at_the_start_and_once_at_the_end(home: Home) 
 
 
 @needs_jq
+def test_a_new_window_between_two_prompts_is_told(home: Home) -> None:
+    home.maintenance("on")
+    assert home.hook() != ""
+    home.maintenance("off")
+    home.maintenance("on")
+    assert home.hook().startswith("Maintenance until ") and home.hook() == ""
+    home.run_out()
+    home.maintenance("on")
+    assert home.hook().startswith("Maintenance until ") and home.hook() == ""
+    home.maintenance("off")
+    assert home.hook() == OVER
+
+
+@needs_jq
+def test_a_window_between_two_prompts_is_no_news(home: Home) -> None:
+    home.hook()
+    home.maintenance("on")
+    home.maintenance("off")
+    assert home.hook() == ""
+
+
+@needs_jq
 def test_a_session_start_while_on_is_told_again(home: Home) -> None:
     home.maintenance("on")
     assert home.hook() != "" and home.hook() == ""
