@@ -122,22 +122,40 @@ Claude Code isn't needed there. In its terminal:
          HostName 192.168.1.20
          User me
          ConnectTimeout 8
-         ServerAliveInterval 30
+         ServerAliveInterval 15
+         ServerAliveCountMax 3
 
-   So it says within seconds if the machine is off, and an idle connection isn't dropped.
+   So it says within seconds if the machine is off, an idle connection isn't dropped, and one that died, for example
+   while the laptop slept, ends after about 45 seconds instead of hanging.
 3. Let the key in: `ssh-copy-id claudebox`. If the server takes no passwords, that fails; then add the line in
    `id_ed25519.pub` to `~/.ssh/authorized_keys` on the machine yourself. Once the key works, switch passwords off there:
    `PasswordAuthentication no` in `/etc/ssh/sshd_config`.
 4. A shortcut for each session, and one for a plain shell, in `~/.zshrc` (`~/.bashrc` on Linux):
 
-       alias mybot="ssh -t claudebox '~/.local/bin/claude-session-attach mybot'"
-       alias claudebox="ssh claudebox"
+       _claudebox() {
+         ssh -t claudebox "$@"
+         local code=$?
+         if [ $code -eq 255 ]; then  # no connection, or lost: leave the full-screen view
+           printf '\033[?1049l'
+           echo "The connection to claudebox failed or was lost." >&2
+         fi
+         # switch off the reports of mouse, focus, paste and theme, and the key modes; cursor on, normal colors
+         printf '\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?1004l\033[?2004l\033[?2031l\033[<u\033[>4m\033[?25h\033[0m'
+         return $code
+       }
+       alias mybot="_claudebox '~/.local/bin/claude-session-attach mybot'"
+       alias claudebox="_claudebox"
+
+   The function cleans up the terminal: when a connection is lost, Claude Code can't switch off what it switched on there,
+   and every mouse movement then types junk such as `35;80;24M`. `stty sane` doesn't help against that.
 
 Then `mybot` opens the session, and Ctrl+Z brings you back, also from the list of sessions (←). The `-t` gives it a
 terminal, and the full path is needed because a command given to `ssh` doesn't find `~/.local/bin`. Go by the plain name,
-as here, and not by the one in `claude agents --json`: that one has the start time in it and changes with
-every start. The shortcut only opens a session that runs, it never starts one; to do that, run `claude-autostart start`
-on the machine.
+as here, and not by the one in `claude agents --json`: that one has the start time in it and changes with every start. The
+shortcut only opens a session that runs, it never starts one; to do that, run `claude-autostart start` on the machine.
+
+A lost connection doesn't block the session: just open it again. The old view may stay on the machine for a while (up to
+about two hours), which does no harm.
 
 ### Be ready for a sudden restart
 
