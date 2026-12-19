@@ -35,8 +35,8 @@ Nobody is there to answer questions when a session starts, so before `add`:
   trusted`.
 - **Permissions:** a session waits for an answer at every permission prompt. Allow what it needs in the project's settings,
   or set `permissions.defaultMode` in `~/.claude/settings.json`; `auto` only works there, not in a project's settings.
-- **To reach the sessions from elsewhere**, for example from your phone: `"remoteControlAtStartup": true` in
-  `~/.claude/settings.json`.
+- **Optional:** set up a way to [reach the sessions from elsewhere](#reaching-the-sessions-from-elsewhere), such as your
+  phone, before the first start.
 
 ## Sessions
 
@@ -67,6 +67,43 @@ older ones in `claude agents`, `/resume` and on your phone. The commands here ta
 
 A project can ask with `claude-session-current` (exit 0 if so), for example so that an old session leaves its
 scheduled work to the new one.
+
+### Reaching the sessions from elsewhere
+
+The sessions run in the background and need none of this. But it lets you see what they do, answer a question or give
+them something new while you're away from the machine.
+
+**On the machine itself:** `claude agents` lists them, and Enter opens one. `claude attach ID` opens one directly. Leaving it
+with Ctrl+Z keeps it running.
+
+**From your phone or a browser: Remote Control.** It needs no network setup, only a claude.ai subscription, not an API key.
+In `~/.claude/settings.json` (a project's settings can't switch it on):
+
+    "remoteControlAtStartup": true
+
+Sessions started from then on show up in the Claude app and on claude.ai/code, under your account only. For one that already
+runs, type `/remote-control` in it.
+
+**From another computer: SSH**, then `claude agents` as above. It needs an SSH server here (on Ubuntu
+`sudo apt install openssh-server`). Use keys instead of passwords, and don't open the port to the internet; a VPN is safer.
+In WSL, also do this, or other devices don't get through to it:
+
+1. In `%UserProfile%\.wslconfig`, give WSL the network addresses of Windows (Windows 11 22H2 or later), then run
+   `wsl --shutdown` once:
+
+       [wsl2]
+       networkingMode=mirrored
+
+2. Let SSH through the firewall, in PowerShell as administrator (the id stands for WSL, the same on every PC):
+
+       New-NetFirewallHyperVRule -Name SSH-WSL -DisplayName 'SSH to WSL' -Direction Inbound -Action Allow `
+         -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 22
+
+3. Connect to the address of the Windows PC: `ssh USER@ADDRESS`, with your user name in WSL.
+
+If the SSH server doesn't start because `Address already in use`, Windows has port 22: its own SSH server, or a forwarding
+rule from before the mirrored network. `netsh interface portproxy show all` lists those, and as administrator
+`netsh interface portproxy delete v4tov4 listenport=22 listenaddress=0.0.0.0` removes one.
 
 ### Be ready for a sudden restart
 
@@ -181,6 +218,9 @@ count as use, only programs started from Windows do, such as an open terminal. T
        powercfg /hibernate off
 
    The second also switches off Fast Startup. On a laptop, see to the lid and the battery too.
+
+To use the sessions from your phone or another computer, see
+[Reaching the sessions from elsewhere](#reaching-the-sessions-from-elsewhere).
 
 The sessions then start about a minute after Windows. To test it, restart without signing in, and look from another
 device, or sign in later and compare `uptime -s` with the time of your sign-in.
