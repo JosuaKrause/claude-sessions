@@ -21,7 +21,18 @@ class Home:
         self.flag.parent.mkdir()
         for f in (REPO / "bin").iterdir():
             (self.bin / f.name).symlink_to(f)
-        self.fake("systemctl", "exit 0")
+        # systemctl: notes every call in `systemctl.log`; a timer is on if enabled/NAME.timer exists
+        self.enabled = path / "enabled"
+        self.enabled.mkdir()
+        self.fake(
+            "systemctl",
+            f"""shift; echo "$*" >> '{path}/systemctl.log'
+for last; do :; done
+t='{self.enabled}'/$(basename "$last")
+case $1 in
+  enable) touch "$t" ;; disable) rm "$t" ;; is-enabled) [ -e "$t" ] ;; show) echo tomorrow ;;
+esac""",
+        )
         self.env = {
             **os.environ,
             "HOME": str(path),
@@ -34,6 +45,11 @@ class Home:
         f = self.bin / name
         f.write_text(f"#!/bin/sh\n{body}\n")
         f.chmod(0o755)
+
+    def calls(self, verb: str) -> list[str]:
+        log = self.path / "systemctl.log"
+        lines = log.read_text().splitlines() if log.exists() else []
+        return [line for line in lines if line.startswith(verb + " ")]
 
     def run(self, command: str, *args: str) -> subprocess.CompletedProcess[str]:
         cmd = [str(self.bin / command), *args]

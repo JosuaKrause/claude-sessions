@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # usage: claude-maintenance on [HOURS] | off | status | active | listen NAME [HEARD] | forget NAME
-# While on, claude-session-absent makes claude-homemng.service and claude-nappy.service skip their
-# start; the timers stay enabled. It ends by itself after HOURS (default 4), also across reboots.
+# While on, claude-session-absent makes the services that start the sessions skip their start; the
+# timers stay enabled. It ends by itself after HOURS (default 4), also across reboots.
 # Running sessions are not stopped, but the registered ones are told when it starts and ends.
 # active: for scripts; exit 0 and print the end time while on, 1 otherwise.
 # listen: registers the Claude session NAME. Run it as a background command: it exits, which wakes the
@@ -15,7 +15,6 @@
 set -euo pipefail
 flag="$HOME/.config/claude-maintenance"
 dir="$HOME/.local/state/claude-maintenance/listeners"
-units=(claude-homemng.service claude-nappy.service)
 active() { [ -e "$flag" ] && [ "$(stat -c %Y "$flag")" -gt "$(date +%s)" ]; }
 end() { date -r "$flag" '+%a %F %H:%M'; }
 window() { local id=; [ -e "$flag" ] && id=$(cat "$flag"); echo "${id:-0}"; }
@@ -82,8 +81,8 @@ case "${1:-status}" in
     echo "registered sessions are told within seconds; 'claude-maintenance status' shows who has paused" ;;
   off)
     if active; then write "$flag" "$(window)" "1 second ago"; fi
-    systemctl --user start --no-block "${units[@]}"
-    echo "maintenance off; starting the sessions that are not running" ;;
+    claude-autostart start
+    echo "maintenance off; starting the sessions that are not running (if their claude-autostart is on)" ;;
   status)
     if active; then echo "maintenance on until $(end)"; else echo "maintenance off"; fi
     listeners ;;

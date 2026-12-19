@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# usage: claude-autostart [status] | on [NAME...] | off [NAME...] | start
+# Sets up or stops the automatic start of the Claude sessions (after a boot, then hourly).
+# NAME: homemng, nappy, ... (systemd/claude-NAME.timer in this repo); without one, all of them.
+# on: also starts a missing session right away. off: running sessions keep running.
+# start: start missing sessions now, where the automatic start is on.
+# For a break that ends by itself use claude-maintenance.
+set -euo pipefail
+units=$(dirname "$(dirname "$(readlink -f "$0")")")/systemd
+names() { local f; for f in "$units"/claude-*.timer; do f=${f##*/claude-}; echo "${f%.timer}"; done; }
+is_on() { systemctl --user is-enabled --quiet "claude-$1.timer" 2>/dev/null; }
+
+status() {
+  local n next
+  for n in $(names); do
+    if is_on "$n"; then
+      next=$(systemctl --user show -p NextElapseUSecRealtime --value "claude-$n.timer")
+      echo "$n: on, next look ${next:-unknown}"
+    else echo "$n: off"; fi
+  done
+  if command -v claude-maintenance >/dev/null && until=$(claude-maintenance active); then
+    echo "maintenance until $until: nothing is started before that"
+  fi
+}
+
+command=${1:-status}; shift || true
+chosen=("$@"); [ $# -gt 0 ] || mapfile -t chosen < <(names)
+for n in "${chosen[@]}"; do
+  names | grep -qxF -- "$n" || { echo "no such session: $n (known: $(names | xargs))" >&2; exit 2; }
+done
+case $command in
+  status) status ;;
+  # by path: 'disable' also removes the link to a timer that lives outside systemd's own folders
+  on) for n in "${chosen[@]}"; do systemctl --user enable --now "$units/claude-$n.timer"; done; status ;;
+  off) for n in "${chosen[@]}"; do if is_on "$n"; then systemctl --user disable --now "claude-$n.timer"; fi; done
+    status ;;
+  start) for n in "${chosen[@]}"; do if is_on "$n"; then systemctl --user start --no-block "claude-$n.service"; fi; done ;;
+  *) sed -n '2,8s/^# //p' "$0" >&2; exit 2 ;;
+esac

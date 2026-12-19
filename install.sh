@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Links the commands and the systemd user units of this repo into place. Safe to run again.
+# Links the commands and the services of this repo into place. Safe to run again. The timers are
+# claude-autostart's: run `claude-autostart on` once on a new machine.
 # A different file that is already there is kept as NAME.before-claude-sessions.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")" && pwd -P)
@@ -12,6 +13,7 @@ link() {
   echo "$2 -> $1"
 }
 for f in "$repo"/bin/*; do link "$f" "$HOME/.local/bin/${f##*/}"; done
-for f in "$repo"/systemd/*; do link "$f" "$HOME/.config/systemd/user/${f##*/}"; done
+for f in "$repo"/systemd/*.service; do link "$f" "$HOME/.config/systemd/user/${f##*/}"; done
 systemctl --user daemon-reload
-systemctl --user enable --now claude-homemng.timer claude-nappy.timer
+echo "the automatic start stays as it is; to change it: claude-autostart on|off"
+"$HOME/.local/bin/claude-autostart" status

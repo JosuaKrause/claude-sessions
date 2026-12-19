@@ -11,6 +11,7 @@ def test_install_links_everything_and_keeps_a_different_old_file(home: Home) -> 
         subprocess.run([REPO / "install.sh"], env=home.env, check=True, capture_output=True)
     assert (home.bin / "claude-maintenance.before-claude-sessions").read_text() == "something else"
     units = home.path / ".config/systemd/user"
-    for repo_dir, target in (("bin", home.bin), ("systemd", units)):
-        for f in (REPO / repo_dir).iterdir():
+    for pattern, target in (("bin/*", home.bin), ("systemd/*.service", units)):
+        for f in REPO.glob(pattern):
             assert (target / f.name).resolve() == f
+    assert home.calls("enable") == []  # whether sessions start by themselves stays as it was
