@@ -29,6 +29,15 @@ Linux with systemd user services, bash, GNU coreutils, `curl`, `jq`, and a signe
 That starts the session `mybot` now and whenever it's gone, and lets the sessions of that project pause for
 maintenance. For sessions to start at boot, before you sign in, run `loginctl enable-linger` once. On Windows, see also [WSL](#windows-wsl).
 
+Nobody is there to answer questions when a session starts, so before `add`:
+
+- **Trust the folder:** run `claude` in it once and accept the question. Otherwise the start fails with `Workspace not
+  trusted`.
+- **Permissions:** a session waits for an answer at every permission prompt. Allow what it needs in the project's settings,
+  or set `permissions.defaultMode` in `~/.claude/settings.json`; `auto` only works there, not in a project's settings.
+- **To reach the sessions from elsewhere**, for example from your phone: `"remoteControlAtStartup": true` in
+  `~/.claude/settings.json`.
+
 ## Sessions
 
     claude-autostart add NAME FOLDER PROMPT     # set up a new session and start it
@@ -45,6 +54,9 @@ only if a file exists, and folders to its `PATH`.
 Only the **current** one: the session that the start script started last for a name, since the last boot. After
 `/clear` it's still the same one.
 
+Each session is named after its NAME and its start, such as `mybot 2026-12-19 09:36`, so you can tell it from the
+older ones in `claude agents`, `/resume` and on your phone. The commands here take only `mybot`.
+
 - After a restart, every session starts fresh, with its start prompt, and not with a long old conversation that is no
   longer cached. What it has to know, it must find in files. Claude Code stops all sessions at a shutdown
   and continues an old one only when you open it or reply to it.
@@ -55,6 +67,21 @@ Only the **current** one: the session that the start script started last for a n
 
 A project can ask with `claude-session-current` (exit 0 if so), for example so that an old session leaves its
 scheduled work to the new one.
+
+### Be ready for a sudden restart
+
+Maintenance mode only helps with planned restarts. A power cut, a crash or an overnight update ends a session in the middle
+of its work, without a warning, and the new one knows only its start prompt and what is in files. So set up the project
+(its `CLAUDE.md` and the start prompt) so that a session can be cut off at any time:
+
+- **Save as it goes**, not at the end: what it's doing, what is done and what comes next, in a file. Commit often.
+- **Start by looking:** the start prompt names that file, and has the session check for half-finished work, such as
+  uncommitted changes, before it begins something new.
+- **Check before repeating** anything that others see or that can't be undone, such as a message, a payment or a merge: it
+  may have gone through just before the restart. Note it before and after.
+- **Set up schedules again:** a session's scheduled tasks end with it, so the new one has to create them.
+
+To try it, stop a session while it works (`claude stop ID`), run `claude-autostart start`, and see if the new one carries on.
 
 ### Automatic start on and off
 
@@ -67,7 +94,7 @@ For a break that ends by itself, use maintenance mode.
 ### When a session doesn't start
 
 `journalctl --user -u claude-NAME.service` says why. The usual reasons: the current one is running, maintenance is on,
-there is no network, or a condition in its service file isn't met.
+there is no network, the folder isn't trusted, or a condition in its service file isn't met.
 
 ## Maintenance mode
 
@@ -79,15 +106,15 @@ there is no network, or a condition in its service file isn't met.
 
     $ claude-maintenance status
     maintenance off
-      🟢 mybot     working
-      💤 reviewer  idle
+      🟢 mybot 2026-12-19 06:04     working
+      💤 reviewer 2026-12-19 06:04  idle
 
     $ claude-maintenance status
     maintenance on until Sat 2026-12-19 10:35
-      💤 mybot     paused
-      🟡 reviewer  wrapping up
-      🔴 research  not told yet
-      🟢 scratch   working, not part of it
+      💤 mybot 2026-12-19 06:04     paused
+      🟡 reviewer 2026-12-19 06:04  wrapping up
+      🔴 research 2026-12-18 22:00  not told yet
+      🟢 scratch                    working, not part of it
 
 🟢 works as usual, 🟡 is in between, 🔴 hasn't been told yet, 💤 does nothing (idle or paused). Sessions that
 don't take part are only listed while they work, because a restart would end that.
@@ -124,19 +151,61 @@ only told with its next prompt. So: `claude-maintenance on && claude-maintenance
 
 ## Windows (WSL)
 
-Windows doesn't start WSL by itself, and WSL stops when nothing uses it. To have it run from boot on:
+Windows doesn't start WSL by itself, and WSL stops when nothing uses it. Systemd services and background sessions don't
+count as use, only programs started from Windows do, such as an open terminal. To have it run from boot on:
 
-1. In `/etc/wsl.conf`, switch on systemd, then run `wsl --shutdown` in Windows once:
+1. In `/etc/wsl.conf` (in WSL), switch on systemd:
 
        [boot]
        systemd=true
 
-2. In WSL: `loginctl enable-linger`, so the services run without a sign-in.
-3. In PowerShell as administrator, run `windows/start-wsl-at-boot.ps1` (`-Distro NAME` if it isn't `Ubuntu`). It
-   registers a scheduled task that starts WSL at boot, before sign-in, keeps it running, and looks again every 30
-   minutes.
+2. In `%UserProfile%\.wslconfig` (in Windows; `/mnt/c/Users/NAME/.wslconfig` from WSL), switch off both idle timers:
 
-The sessions then start about a minute after Windows.
+       [general]
+       instanceIdleTimeout=-1
+
+       [wsl2]
+       vmIdleTimeout=-1
+
+   The first stops the distribution after 15 idle seconds, the second the virtual machine 60 seconds after the last
+   distribution; `vmIdleTimeout` alone isn't enough. Use `-1`, not a huge number: the values are 32-bit, so at most about
+   25 days. `instanceIdleTimeout` needs WSL 2.5.4 (`wsl --version`, `wsl --update`).
+3. Run `wsl --shutdown` in Windows once. Both files are only read when WSL starts. It ends everything that runs in WSL.
+4. In WSL: `loginctl enable-linger`, so the services run without a sign-in.
+5. In PowerShell as administrator, run `windows/start-wsl-at-boot.ps1` (`-Distro NAME` if it isn't `Ubuntu`). It
+   registers a scheduled task that starts WSL at boot, before sign-in, holds it open with a `sleep`, and looks again
+   every 30 minutes. The holding also works without step 2, but then WSL stops whenever the task does.
+6. Keep Windows itself awake, in the same PowerShell:
+
+       powercfg /change standby-timeout-ac 0
+       powercfg /hibernate off
+
+   The second also switches off Fast Startup. On a laptop, see to the lid and the battery too.
+
+The sessions then start about a minute after Windows. To test it, restart without signing in, and look from another
+device, or sign in later and compare `uptime -s` with the time of your sign-in.
+
+### What still stops it
+
+- **Signing out of Windows** ends the WSL that was started from that sign-in, with all sessions. Lock the screen instead
+  (`Windows + L`). The task starts WSL again within 30 minutes.
+- **Windows Update** restarts the PC, mostly at night, without maintenance mode, so the sessions
+  have to [be ready for it](#be-ready-for-a-sudden-restart).
+  Active hours (Settings > Windows Update > Advanced options) only move the time.
+- **`wsl --shutdown`** ends it too, and the task starts it again within 30 minutes. To keep it off, for example for
+  `wsl --export`, disable the task first: `Disable-ScheduledTask -TaskName 'Start WSL at boot (Ubuntu)'`, later
+  `Enable-ScheduledTask`.
+
+Use maintenance mode before a restart of Windows or a `wsl --shutdown`, as before a `reboot`.
+
+The task's last result is often `0x800710E0`: it was still running, so it wasn't started again. That's how it should be.
+
+### What is different in a session started at boot
+
+- **No Windows folders in `PATH`:** `powershell.exe` isn't found, `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`
+  works. Or add the folders to `PATH` in the service file, also `/usr/lib/wsl/lib` for `nvidia-smi`.
+- **No screen**, which only matters if a session opens Linux windows: they (WSLg) don't work if WSL started before the
+  sign-in. For screenshots and the like, run `Xvfb` as a user service and set `DISPLAY` to it.
 
 ## Changing something
 

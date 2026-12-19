@@ -1,4 +1,5 @@
 import json
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -19,6 +20,11 @@ echo "$PWD|$*" >> '{log}'; echo "backgrounded · ${{NEW_ID-0a1b2c3d}} · cafe000
     )
     home.fake("curl", "exit 0")
     home.fake("sleep", "exit 0")
+    real = shutil.which("date")
+    name_format = "'+%F %H:%M'"
+    home.fake(
+        "date", f'case "$*" in {name_format}) echo 2026-12-19 09:36 ;; *) exec {real} "$@" ;; esac'
+    )
     home.env["CLAUDE_START_NETWORK_TRIES"] = "2"
     folder = home.path / "repo"
     folder.mkdir()
@@ -35,7 +41,7 @@ def started(home: Home, repo: Path, *sessions: Mapping[str, object]) -> str:
 def test_starts_one_session_in_the_folder(home: Home, repo: Path) -> None:
     stopped = {"name": "alpha", "cwd": str(repo), "state": "stopped"}
     elsewhere = {"name": "x", "cwd": "/elsewhere", "pid": 1}
-    expected = f"{repo.resolve()}|--bg -n alpha read this; don't split it\n"
+    expected = f"{repo.resolve()}|--bg -n alpha 2026-12-19 09:36 read this; don't split it\n"
     assert started(home, repo, stopped, elsewhere) == expected
 
 
