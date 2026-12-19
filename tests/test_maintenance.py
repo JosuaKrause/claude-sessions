@@ -134,8 +134,6 @@ def test_status_shows_every_session(home: Home) -> None:
 @needs_jq
 def test_wait_until_all_have_paused(home: Home) -> None:
     home.live({"sessionId": "a"})
-    r = home.maintenance("wait")
-    assert (r.returncode, r.stdout, r.stderr) == (1, "", "maintenance is off\n")
     home.maintenance("on")
     home.hook()
     # the second look finds it paused
@@ -173,12 +171,53 @@ sed -i 's/busy/idle/' "$HOME/.local/bin/claude\"""",
 
 
 @needs_jq
+def test_wait_after_the_end_until_all_know(home: Home) -> None:
+    home.live({"sessionId": "a"})
+    assert home.maintenance("wait").stdout == "maintenance off\n  💤 a  idle\n"
+    home.maintenance("on")
+    home.hook()
+    home.maintenance("off")
+    home.fake("sleep", """echo '{"session_id": "a"}' | claude-maintenance hook >/dev/null""")
+    r = home.maintenance("wait")
+    assert r.returncode == 0
+    first, second = r.stdout.split("maintenance off\n")[1:]
+    assert first == "  🟡 a  not told yet that it's over\n" and second == "  💤 a  idle\n"
+
+
+@needs_jq
+def test_wait_after_the_end_stops_when_maintenance_starts_again(home: Home) -> None:
+    home.live({"sessionId": "a"})
+    home.maintenance("on")
+    home.hook()
+    home.maintenance("off")
+    home.fake("sleep", "claude-maintenance on >/dev/null")
+    r = home.maintenance("wait")
+    assert (r.returncode, r.stderr) == (1, "maintenance was switched on meanwhile\n")
+
+
+@needs_jq
+def test_a_command_left_running_or_a_question_is_no_pause(home: Home) -> None:
+    command = ["bash", "-c", "read -r x; : /shell-snapshots/"]  # as Claude Code starts them
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as running:
+        home.live({"sessionId": "a", "pid": os.getpid()}, {"sessionId": "b", "status": "waiting"})
+        assert status(home) == ["🟢 a  running a command", "🟢 b  waiting for you"]
+        home.maintenance("on")
+        assert status(home) == ["🔴 a  not told yet", "🔴 b  not told yet"]
+        for session in ("a", "b"):
+            home.hook(session)
+            home.paused(session)
+        assert status(home) == ["🟡 a  running a command", "🟡 b  waiting for you"]
+        running.communicate(b"\n")
+    assert status(home)[0] == "💤 a  paused"
+
+
+@needs_jq
 def test_wait_gives_up_when_maintenance_ends(home: Home) -> None:
     home.live({"sessionId": "a"})
     home.maintenance("on")
     home.fake("sleep", "claude-maintenance off")
     r = home.maintenance("wait")
-    assert (r.returncode, r.stderr) == (1, "maintenance is off\n")
+    assert (r.returncode, r.stderr) == (1, "maintenance is over meanwhile\n")
 
 
 @needs_jq

@@ -56,7 +56,7 @@ there is no network, or a condition in its service file isn't met.
     claude-maintenance on [HOURS]   # 4 by default; ends by itself, also across reboots
     claude-maintenance off
     claude-maintenance status       # also shows the running sessions
-    claude-maintenance wait         # until all have paused; fails if maintenance is off or ends
+    claude-maintenance wait         # the same, live, until all have paused; after 'off' until all know
 
     $ claude-maintenance status
     maintenance off
@@ -71,7 +71,11 @@ there is no network, or a condition in its service file isn't met.
       💤 scratch   idle, not part of it
 
 🟢 works as usual, 🟡 is in between, 🔴 hasn't been told yet, 💤 does nothing (idle or paused).
-`wait` shows the same and, in a terminal, keeps it up to date, and the yellow dot of a session that is still busy blinks.
+In `wait`, in a terminal, the yellow dot of a session that is still busy blinks. `wait` fails if maintenance is switched
+on or off meanwhile.
+
+A session that left a command running in the background hasn't paused, even if it says so. One with a schedule still
+wakes up for it while paused; it goes on pausing.
 
 While it's on, no session is started. When it ends, by `off` or by time, the missing sessions are started if
 their automatic start is on; for the end by time, `on` writes `claude-maintenance-end.timer`.
@@ -125,7 +129,8 @@ Known, and not being worked on at the moment.
 
 **Maintenance mode**
 - It asks, it doesn't force: a session keeps running, and Claude decides how to wrap up.
-- A session hears of a change only with its next prompt. One that gets no prompts is never told.
+- A session hears of a change only with its next prompt: not during a long turn, nor while it sleeps or waits for a
+  command. One that gets no prompts is never told.
 - "Told" means that the hook printed the message, "paused" that Claude said so. Neither is checked.
 - Only projects with the hook take part. Other sessions are listed, but `wait` ignores them.
 - `claude-maintenance paused` has to be allowed in the project, or the session may wait for permission.

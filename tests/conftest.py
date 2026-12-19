@@ -81,7 +81,7 @@ esac""",
         settings = self.path / "project/.claude/settings.json"
         settings.parent.mkdir(parents=True, exist_ok=True)
         settings.write_text("... claude-maintenance hook ...")
-        base = {"pid": 1, "status": "idle", "cwd": str(self.path / "project")}
+        base = {"pid": 999999999, "status": "idle", "cwd": str(self.path / "project")}
         out = json.dumps([{**base, "name": s["sessionId"], **s} for s in sessions])
         self.fake("claude", f"cat <<'X'\n{out}\nX")
 
