@@ -9,6 +9,7 @@ TIMER = ".config/systemd/user/claude-maintenance-end.timer"
 
 def test_on_off_active_status(home: Home) -> None:
     assert home.maintenance("active").returncode == 1
+    home.live()
     assert home.maintenance("status").stdout == "maintenance off\n"
     home.maintenance("on", "1")
     active = home.maintenance("active")
@@ -85,11 +86,11 @@ def test_old_markers_go_when_maintenance_starts(home: Home) -> None:
     home.maintenance("on")
     home.hook("gone")
     home.hook("recent")
-    told = home.path / ".local/state/claude-maintenance/told"
+    known = home.path / ".local/state/claude-maintenance/sessions"
     long_ago = time.time() - 9 * 86400
-    os.utime(told / "gone", (long_ago, long_ago))
+    os.utime(known / "gone", (long_ago, long_ago))
     home.maintenance("on")
-    assert [f.name for f in told.iterdir()] == ["recent"]
+    assert [f.name for f in known.iterdir()] == ["recent"]
 
 
 @needs_jq
@@ -103,6 +104,72 @@ def test_a_project_can_add_its_own_steps(home: Home) -> None:
     assert home.hook().endswith("\nStop every agent.\n")
     home.maintenance("off")
     assert home.hook() == OVER
+
+
+def status(home: Home) -> list[str]:
+    return [line.strip() for line in home.maintenance("status").stdout.splitlines()[1:]]
+
+
+@needs_jq
+def test_status_shows_who_was_told_and_who_has_paused(home: Home) -> None:
+    worktree = str(home.path / "project/.claude/worktrees/x")
+    home.live({"sessionId": "a"}, {"sessionId": "b", "cwd": worktree})
+    home.maintenance("on")
+    soon = "not told yet (comes with its next prompt), idle"
+    assert status(home) == [f"a: {soon}", f"b: {soon}", "not all have paused yet"]
+    home.hook("a")
+    home.hook("b")
+    assert home.paused("b") == ""
+    assert status(home) == [
+        "a: told, not paused yet, idle",
+        "b: paused, idle",
+        "not all have paused yet",
+    ]
+    home.paused("a")
+    assert status(home)[-1] == "all have paused"
+    assert home.hook("a") == ""  # a paused session isn't told again
+    home.live({"sessionId": "a", "status": "busy"})
+    assert status(home) == ["a: paused, busy", "not all have paused yet"]
+    home.maintenance("off")
+    assert status(home) == ["a: not told yet that it's over (comes with its next prompt), busy"]
+    assert home.hook("a") == OVER
+    assert status(home) == ["a: told that it's over, busy"]
+
+
+@needs_jq
+def test_a_pause_counts_for_its_window_only(home: Home) -> None:
+    home.live({"sessionId": "a"})
+    home.maintenance("on")
+    home.hook()
+    home.paused()
+    home.run_out()
+    home.maintenance("on")
+    assert status(home)[0].startswith("a: not told yet")
+    assert home.hook() != ""
+    assert status(home)[0].startswith("a: told, not paused yet")
+
+
+@needs_jq
+def test_pausing_after_the_end_says_so(home: Home) -> None:
+    home.maintenance("on")
+    home.hook()
+    home.maintenance("off")
+    assert home.paused() == OVER and home.hook() == ""
+
+
+@needs_jq
+def test_other_sessions_do_not_hold_it_up(home: Home) -> None:
+    home.live(
+        {"sessionId": "by hand", "cwd": "/elsewhere", "status": "busy"},
+        {"sessionId": "gone", "pid": None},
+    )
+    assert status(home) == []
+    home.maintenance("on")
+    assert status(home) == ["by hand: not part of maintenance, busy", "all have paused"]
+
+
+def test_paused_is_for_claude(home: Home) -> None:
+    assert home.maintenance("paused").returncode == 2
 
 
 @pytest.mark.parametrize("args", ["on 0", "on x", "nope"])

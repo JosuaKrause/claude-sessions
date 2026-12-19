@@ -3,14 +3,15 @@
 # While on, the services don't start the sessions (claude-session-absent). It ends by itself after HOURS
 # (default 4), also across reboots; at the end, or at 'off', the missing sessions are started.
 # Running sessions keep running; those of projects with the hook below are told to pause.
+# status: also shows for each running session whether it was told and has paused.
 # active: for scripts; exit 0 and print the end time while on, 1 otherwise.
-# hook: for a project's .claude/settings.json (see README.md), not to be run by hand.
+# hook: for a project's .claude/settings.json (see README.md), not to be run by hand. paused: run by Claude once it has paused.
 #
 # The flag file's modification time is the end time; its content is the window's id (when it was started).
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 flag="$HOME/.config/claude-maintenance"
-told="$HOME/.local/state/claude-maintenance/told"  # a file for each session told that it is on, with the window's id
+sessions="$HOME/.local/state/claude-maintenance/sessions"  # a file for each session that was told, see note()
 end_timer="$HOME/.config/systemd/user/claude-maintenance-end.timer"
 active() { [ -e "$flag" ] && [ "$(stat -c %Y "$flag")" -gt "$(date +%s)" ]; }
 end() { date -r "$flag" '+%a %F %H:%M'; }
@@ -40,25 +41,68 @@ disarm_end() {
   systemctl --user daemon-reload
 }
 
+# What a session knows: "on ID" (told), "paused ID" (it said so) or "over ID" (told that it is over).
+known() { cat "$sessions/$1" 2>/dev/null || true; }
+note() { mkdir -p "$sessions"; echo "$2 $(cat "$flag" 2>/dev/null || true)" >"$sessions/$1"; }
+
 # Tells a session once for each window that maintenance is on, and once that it is over; nothing with any
 # other prompt. One window can end and the next begin between two prompts: then the new one is told.
 hook() {
-  local id= event= marker steps
+  local id= event= steps
   if [ ! -t 0 ]; then
     { read -r id; read -r event; } < <(jq -r '.session_id // "", .hook_event_name // ""') || true
   fi
   [[ $id =~ ^[A-Za-z0-9-]+$ ]] || id=unknown
-  marker="$told/$id"
   if active; then
     # at a SessionStart always: a resumed or compacted session may not know it any more
-    if [ "$event" != SessionStart ] && [ -e "$marker" ] && cmp -s "$flag" "$marker"; then return; fi
-    mkdir -p "$told"; cat "$flag" >"$marker"
-    echo "Maintenance: wrap up, commit, pause. Until told it's over, start nothing new unless the user asks."
+    if [ "$event" != SessionStart ] && [[ $(known "$id") =~ ^(on|paused)" $(cat "$flag")"$ ]]; then return; fi
+    note "$id" on
+    echo "Maintenance: wrap up, commit, pause, then run 'claude-maintenance paused'. Until told it's over, start" \
+      "nothing new unless the user asks."
     steps="${CLAUDE_PROJECT_DIR:-.}/.claude/maintenance.md"
     if [ -r "$steps" ]; then cat "$steps"; fi
-  elif [ -e "$marker" ]; then
-    rm -f "$marker"
+  elif [[ $(known "$id") =~ ^(on|paused)" " ]]; then
+    note "$id" over
     echo "Maintenance over: resume."
+  fi
+}
+
+# Run by Claude in a session that has paused.
+paused() {
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || { echo "to be run by Claude in its session" >&2; exit 2; }
+  if active; then note "$CLAUDE_CODE_SESSION_ID" paused
+  else note "$CLAUDE_CODE_SESSION_ID" over; echo "Maintenance over: resume."; fi
+}
+
+# Every running session: what it knows, and whether it is busy right now.
+session_list() {
+  local live id name busy cwd knows root waiting=0
+  live=$(claude agents --json 2>/dev/null) || { echo "  (cannot list the sessions)"; return; }
+  while IFS=$'\t' read -r id name busy cwd; do
+    root=${cwd%%/.claude/worktrees/*}
+    knows=$(known "$id")
+    if ! grep -qs 'claude-maintenance hook' "$root"/.claude/settings{,.local}.json; then
+      active && echo "  $name: not part of maintenance, $busy"
+      continue
+    fi
+    if active; then
+      case $knows in
+        "paused $(cat "$flag")") knows="paused" ;;
+        "on $(cat "$flag")") knows="told, not paused yet" ;;
+        *) knows="not told yet (comes with its next prompt)" ;;
+      esac
+      [ "$knows, $busy" = "paused, idle" ] || waiting=1
+    else
+      case $knows in
+        on* | paused*) knows="not told yet that it's over (comes with its next prompt)" ;;
+        over*) knows="told that it's over" ;;
+        *) knows="was not told of any maintenance" ;;
+      esac
+    fi
+    echo "  $name: $knows, $busy"
+  done < <(jq -r '.[] | select(.pid != null) | [.sessionId, .name // .sessionId, .status // "?", .cwd // "?"] | @tsv' <<<"$live")
+  if active; then
+    if [ $waiting = 0 ]; then echo "all have paused"; else echo "not all have paused yet"; fi
   fi
 }
 
@@ -69,17 +113,20 @@ case "${1:-status}" in
     if ! active; then date +%s%N >"$flag"; fi  # a new end time is the same window
     touch -d "+$hours hours" "$flag"
     arm_end
-    if [ -d "$told" ]; then find "$told" -type f -mtime +7 -delete; fi  # sessions that never came back
+    if [ -d "$sessions" ]; then find "$sessions" -type f -mtime +7 -delete; fi  # sessions that never came back
     sync "$flag" "$end_timer"  # a restart right after this must not lose it
     echo "maintenance on until $(end); running sessions are told to pause with their next prompt"
-    echo "before you restart the machine, wait until each says in its chat that it has paused" ;;
+    echo "before you restart the machine, wait until 'claude-maintenance status' says that all have paused" ;;
   off)
     rm -f "$flag"
     disarm_end
     claude-autostart start
     echo "maintenance off; starting the sessions that are not running (if their claude-autostart is on)" ;;
-  status) if active; then echo "maintenance on until $(end)"; else echo "maintenance off"; fi ;;
+  status)
+    if active; then echo "maintenance on until $(end)"; else echo "maintenance off"; fi
+    session_list ;;
   active) active && end ;;
   hook) hook ;;
-  *) sed -n '2,7s/^# //p' "$0" >&2; exit 2 ;;
+  paused) paused ;;
+  *) sed -n '2,8s/^# //p' "$0" >&2; exit 2 ;;
 esac

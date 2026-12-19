@@ -39,7 +39,7 @@ Commit every change once it's done. The repo is local, without a remote.
 
     claude-maintenance on [HOURS]   # 4 by default; ends by itself, also across reboots
     claude-maintenance off
-    claude-maintenance status
+    claude-maintenance status       # also: who was told, who has paused, and whether all have
 
 While it's on, no session is started. When it ends, by `off` or by time, the missing sessions are started if
 their automatic start is on; for the end by time, `on` writes `claude-maintenance-end.timer`.
@@ -52,13 +52,15 @@ A project whose sessions should pause has this hook in its `.claude/settings.jso
       "command": "[ ! -x ~/.local/bin/claude-maintenance ] || ~/.local/bin/claude-maintenance hook"}]}]
 
 It tells Claude once that maintenance is on (at the session's next prompt: a message, a scheduled check, a finished
-background task) and once that it's over, outside the chat; with any other prompt it prints nothing. A marker file per
-told session in `~/.local/state/claude-maintenance/told/`, with the window's id, is all it remembers: if one window
-ended and another began since the last prompt, the new one is told. A new session, also after `/clear`, has none
-and is told. The same command as a `SessionStart` hook tells a session again after it was resumed or compacted.
-Sessions of other projects hear nothing.
+background task) and once that it's over, outside the chat; with any other prompt it prints nothing. Once Claude has
+paused, it runs `claude-maintenance paused`; that is all it has to do. That it was told is noted by the hook.
+
+What each session knows is in `~/.local/state/claude-maintenance/sessions/`, with the id of the maintenance window: if one
+window ended and another began since the last prompt, the new one is told. A new session, also after `/clear`, is told. The
+same command as a `SessionStart` hook tells a session again after it was resumed or compacted.
+Sessions of other projects hear nothing; `status` lists them as not part of maintenance.
 
 A project can add its own steps in `.claude/maintenance.md` (optional); they come with the first message.
 
-**On doesn't mean safe to restart:** wrapping up can take a while, half an hour with many agents. Each session says in
-its chat when it has paused.
+**On doesn't mean safe to restart:** wrapping up can take a while, half an hour with many agents. Wait until
+`claude-maintenance status` says that all have paused.

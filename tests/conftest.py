@@ -33,7 +33,7 @@ case $1 in
   enable) touch "$t" ;; disable) rm "$t" ;; is-enabled) [ -e "$t" ] ;; show) echo tomorrow ;;
 esac""",
         )
-        inherited = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+        inherited = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
         self.env = {
             **inherited,
             "HOME": str(path),
@@ -64,6 +64,22 @@ esac""",
         r = self.run("claude-maintenance", "hook", stdin=stdin)
         assert r.returncode == 0 and r.stderr == ""
         return r.stdout
+
+    def paused(self, session: str = "a") -> str:
+        self.env["CLAUDE_CODE_SESSION_ID"] = session
+        r = self.maintenance("paused")
+        del self.env["CLAUDE_CODE_SESSION_ID"]
+        assert r.returncode == 0 and r.stderr == ""
+        return r.stdout
+
+    def live(self, *sessions: dict[str, object]) -> None:
+        """Make `claude agents` list these sessions, all running in a project with the hook."""
+        settings = self.path / "project/.claude/settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("... claude-maintenance hook ...")
+        base = {"pid": 1, "status": "idle", "cwd": str(self.path / "project")}
+        out = json.dumps([{**base, "name": s["sessionId"], **s} for s in sessions])
+        self.fake("claude", f"cat <<'X'\n{out}\nX")
 
     def run_out(self) -> None:
         """Let the maintenance window end by time."""
