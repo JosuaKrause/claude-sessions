@@ -57,7 +57,7 @@ with() {
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in
       WorkingDirectory=*) printf '%s\n' "WorkingDirectory=${folder//'%'/'%%'}" ;;
-      ExecCondition=*/claude-session-absent\ *) printf '%s\n' "${line%%/claude-session-absent *}/claude-session-absent $session $(quoted "$folder")" ;;
+      ExecCondition=*/claude-session-absent\ *) printf '%s\n' "${line%%/claude-session-absent *}/claude-session-absent $session" ;;
       ExecStart=*/claude-start-session\ *) printf '%s\n' "${line%%/claude-start-session *}/claude-start-session $session $(quoted "$folder") $(quoted "$prompt")" ;;
       *) printf '%s\n' "$line" ;;
     esac

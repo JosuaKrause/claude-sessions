@@ -59,7 +59,7 @@ def test_add_update_remove(home: Home) -> None:
     assert r.returncode == 0 and "bot: on, next look tomorrow" in r.stdout
     start = f'/claude-start-session bot "{one}" "It\'s \\"5%%\\" of $$HOME\\\\x\\nnext"\n'
     assert service(home, "bot").endswith(start) and "NAME" not in service(home, "bot")
-    assert f'/claude-session-absent bot "{one}"\n' in service(home, "bot")
+    assert "/claude-session-absent bot\n" in service(home, "bot")
     assert home.run("claude-autostart", "add", "bot", one, "again").returncode == 2
 
     unit = home.path / ".config/systemd/user/claude-bot.service"

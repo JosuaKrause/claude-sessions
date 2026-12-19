@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# usage: claude-session-absent NAME FOLDER
-# Exit 0 if no live Claude session is called NAME or works in FOLDER or below it, 1 otherwise.
+# usage: claude-session-absent NAME
+# Exit 0 if the current session NAME (claude-session-current) isn't running, 1 otherwise.
 # Also exits 1 during maintenance (claude-maintenance on), so nothing is started then.
-# ExecCondition of the services. The name counts too, because a session that moves into a worktree
-# reports that folder.
+# ExecCondition of the services.
 set -uo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 if until=$(claude-maintenance active); then echo "maintenance until $until; not starting"; exit 1; fi
+id=$(claude-session-current of "$1") || exit 0
+if [ "$id" = unknown ]; then echo "started since the last boot, but its id is unknown; not starting" >&2; exit 1; fi
 list=$(claude agents --json) || { echo "cannot list sessions; not starting" >&2; exit 1; }
-found=$(jq -r --arg n "$1" --arg f "$2" '[.[]|select(.pid!=null)|select(.name==$n or .cwd==$f or ((.cwd//"")|startswith($f+"/")))]|map((.name//"?")+" in "+(.cwd//"?"))|join(", ")' <<<"$list") || { echo "cannot read the session list; not starting" >&2; exit 1; }
+found=$(jq -r --arg id "$id" '.[]|select(.pid!=null and .id==$id)|.id' <<<"$list") || { echo "cannot read the session list; not starting" >&2; exit 1; }
 [ -z "$found" ] && exit 0
-echo "already running: $found"; exit 1
+echo "already running: $1 ($found)"; exit 1

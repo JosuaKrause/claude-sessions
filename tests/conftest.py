@@ -63,7 +63,19 @@ esac""",
     def maintenance(self, *args: str) -> subprocess.CompletedProcess[str]:
         return self.run("claude-maintenance", *args)
 
-    def hook(self, session: str = "a", event: str = "UserPromptSubmit") -> str:
+    def current(self, session: str) -> None:
+        """Note the session as one that claude-start-session started since the last boot."""
+        self.run("claude-session-current", "set", f"svc-{session}", session)
+
+    def restart(self) -> None:
+        """Let the notes be from before the last boot."""
+        for f in (self.path / ".local/state/claude-sessions").iterdir():
+            f.write_text(f.read_text().split()[0] + " earlier-boot\n")
+
+    def hook(self, session: str = "a", event: str = "UserPromptSubmit", start: bool = True) -> str:
+        if start:
+            self.current(session)
+        self.env["CLAUDE_JOB_DIR"] = f"/jobs/{session}"
         stdin = json.dumps({"session_id": session, "hook_event_name": event})
         r = self.run("claude-maintenance", "hook", stdin=stdin)
         assert r.returncode == 0 and r.stderr == ""
@@ -81,8 +93,13 @@ esac""",
         settings = self.path / "project/.claude/settings.json"
         settings.parent.mkdir(parents=True, exist_ok=True)
         settings.write_text("... claude-maintenance hook ...")
+        for s in sessions:
+            if s.get("id") != "by hand":
+                self.current(str(s["sessionId"]))
         base = {"pid": 999999999, "status": "idle", "cwd": str(self.path / "project")}
-        out = json.dumps([{**base, "name": s["sessionId"], **s} for s in sessions])
+        out = json.dumps(
+            [{**base, "id": s["sessionId"], "name": s["sessionId"], **s} for s in sessions]
+        )
         self.fake("claude", f"cat <<'X'\n{out}\nX")
 
     def run_out(self) -> None:

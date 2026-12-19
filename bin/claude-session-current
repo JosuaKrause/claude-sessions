@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# usage: claude-session-current            in a session: exit 0 if it is a current one
+#        claude-session-current ids        all current ones
+#        claude-session-current of NAME    the id of the current session NAME; exit 1 if there is none
+#        claude-session-current set NAME ID
+# Current is the session that claude-start-session started last for a NAME, since the last boot. Older ones,
+# for example opened again to look something up, and those started by hand are not: they don't keep a new one
+# from being started and hear nothing of maintenance.
+#
+# A session's id here is the one 'claude --bg' prints. It stays the same after /clear.
+set -euo pipefail
+records="$HOME/.local/state/claude-sessions"  # a file for each NAME: ID BOOT
+# with the start of process 1: restarting only the WSL distribution keeps the kernel and its boot id
+boot="$(cat /proc/sys/kernel/random/boot_id)-$(cut -d' ' -f22 /proc/1/stat)"
+ids() { cat "$records"/* 2>/dev/null | while read -r id b; do if [ "$b" = "$boot" ]; then echo "$id"; fi; done; }
+
+case "${1:-}:$#" in
+  :0) [ -n "${CLAUDE_JOB_DIR:-}" ] && ids | grep -qxF -- "${CLAUDE_JOB_DIR##*/}" ;;
+  ids:1) ids ;;
+  of:2)
+    read -r id b 2>/dev/null <"$records/$2" && [ "$b" = "$boot" ] || exit 1
+    echo "$id" ;;
+  set:3) mkdir -p "$records"; echo "$3 $boot" >"$records/$2" ;;
+  *) sed -n '2,5s/^# //p' "$0" >&2; exit 2 ;;
+esac

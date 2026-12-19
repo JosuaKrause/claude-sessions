@@ -11,7 +11,7 @@ TIMER = ".config/systemd/user/claude-maintenance-end.timer"
 def test_on_off_active_status(home: Home) -> None:
     assert home.maintenance("active").returncode == 1
     home.live()
-    assert home.maintenance("status").stdout == "maintenance off\n"
+    assert home.maintenance("status").stdout == "maintenance off\n  💤 nothing is running\n"
     home.maintenance("on", "1")
     active = home.maintenance("active")
     assert active.returncode == 0 and active.stdout.strip() in home.maintenance("status").stdout
@@ -250,14 +250,43 @@ def test_pausing_after_the_end_says_so(home: Home) -> None:
 
 
 @needs_jq
-def test_other_sessions_do_not_hold_it_up(home: Home) -> None:
-    home.live(
-        {"sessionId": "by hand", "cwd": "/elsewhere", "status": "busy"},
-        {"sessionId": "gone", "pid": None},
-    )
-    assert status(home) == ["🟢 by hand  working"]
+def test_old_sessions_and_those_started_by_hand_hear_nothing(home: Home) -> None:
+    home.live({"sessionId": "old"}, {"sessionId": "hand", "id": "by hand", "status": "busy"})
+    home.restart()
     home.maintenance("on")
-    assert status(home) == ["🟢 by hand  working, not part of it", "all that take part have paused"]
+    for event in ("UserPromptSubmit", "SessionStart"):
+        assert home.hook("old", event, start=False) == ""
+        assert home.hook("hand", event, start=False) == ""
+    # an idle one isn't listed, one that works is: a restart would end its work
+    assert status(home) == ["🟢 hand  working, not part of it", "all that take part have paused"]
+    assert home.maintenance("wait").returncode == 0
+
+
+@needs_jq
+def test_a_told_session_hears_nothing_more_after_a_restart(home: Home) -> None:
+    home.live({"sessionId": "a"})
+    home.maintenance("on")
+    home.hook()
+    home.restart()
+    home.maintenance("off")
+    assert home.hook(start=False) == ""
+    assert status(home) == ["💤 nothing is running"]
+
+
+def test_log(home: Home) -> None:
+    assert home.maintenance("log").stdout == "nothing yet\n"
+    home.maintenance("off")
+    home.maintenance("on")
+    home.maintenance("on", "2")
+    home.maintenance("ended")  # too early: ignored
+    home.maintenance("off")
+    home.maintenance("on")
+    home.run_out()
+    home.maintenance("ended")
+    home.maintenance("ended")
+    lines = [line.split("  ")[1] for line in home.maintenance("log").stdout.splitlines()]
+    expected = ["on until ", "still on, now until ", "off", "on until ", "over, by time"]
+    assert len(lines) == 5 and all(a.startswith(b) for a, b in zip(lines, expected, strict=True))
 
 
 def test_paused_is_for_claude(home: Home) -> None:

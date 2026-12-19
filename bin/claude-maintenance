@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# usage: claude-maintenance on [HOURS] | off | status | wait | active
+# usage: claude-maintenance on [HOURS] | off | status | wait | log | active
 # While on, the services don't start the sessions (claude-session-absent). It ends by itself after HOURS
 # (default 4), also across reboots; at the end, or at 'off', the missing sessions are started.
-# Running sessions keep running; those of projects with the hook below are told to pause.
+# Running sessions keep running; the current ones (claude-session-current) are told to pause.
 # status: also shows the running sessions. wait: the same until all have paused, or after 'off' until all know.
-# active: for scripts; exit 0 and print the end time while on, 1 otherwise.
+# log: when it was switched on and off. active: for scripts; exit 0 and print the end time while on, 1 otherwise.
 # hook: for a project's .claude/settings.json (see README.md), not to be run by hand. paused: run by Claude once it has paused.
 #
 # The flag file's modification time is the end time; its content is the window's id (when it was started).
@@ -12,9 +12,11 @@ set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 flag="$HOME/.config/claude-maintenance"
 sessions="$HOME/.local/state/claude-maintenance/sessions"  # a file for each session that was told, see note()
+log="$HOME/.local/state/claude-maintenance/log"
 end_timer="$HOME/.config/systemd/user/claude-maintenance-end.timer"
 active() { [ -e "$flag" ] && [ "$(stat -c %Y "$flag")" -gt "$(date +%s)" ]; }
 end() { date -r "$flag" '+%a %F %H:%M'; }
+write_log() { mkdir -p "${log%/*}"; echo "$(date "${2:---date=now}" '+%a %F %H:%M:%S')  $1" >>"$log"; }
 
 # At the end time, start the missing sessions. Persistent: also if the machine was off at that moment.
 arm_end() {
@@ -49,6 +51,7 @@ note() { mkdir -p "$sessions"; echo "$2 $(cat "$flag" 2>/dev/null || true)" >"$s
 # other prompt. One window can end and the next begin between two prompts: then the new one is told.
 hook() {
   local id= event= steps
+  claude-session-current || return 0  # old sessions and those started by hand hear nothing
   if [ ! -t 0 ]; then
     { read -r id; read -r event; } < <(jq -r '.session_id // "", .hook_event_name // ""') || true
   fi
@@ -74,28 +77,30 @@ paused() {
   else note "$CLAUDE_CODE_SESSION_ID" over; echo "Maintenance over: resume."; fi
 }
 
-# Every running session with an icon; $blink before a dot that 'wait' lets blink. The icons mean the same
+# The current sessions, and others only while they work, with an icon; $blink before a dot that 'wait' lets blink. The icons mean the same
 # whether maintenance is on or off: 🟢 works as usual, 🟡 in between, 🔴 not told yet, 💤 does nothing.
 # Exit 0 if all that take part have paused, or with maintenance off, if all know that it's over.
 # A command that a session left running in the background counts as work: a restart would end it.
 blink=$'\1'
 session_list() {
-  local live id name busy cwd pid knows root all=0 width=0 i rows=() names=()
+  local live id job name busy cwd pid knows root current all=0 width=0 i rows=() names=()
+  current=$(claude-session-current ids)
   live=$(claude agents --json 2>/dev/null) || { echo "  (cannot list the sessions)"; return 1; }
-  while IFS=$'\t' read -r id name busy cwd pid; do
+  while IFS=$'\t' read -r id job name busy cwd pid; do
     root=${cwd%%/.claude/worktrees/*}
     knows=$(known "$id")
     if [ "$busy" = waiting ]; then busy="waiting for you"
     elif [ "$busy" = busy ]; then busy=working
     elif [ "$busy" = idle ] && pgrep -P "$pid" -f /shell-snapshots/ >/dev/null; then busy="running a command"
     fi
+    if ! grep -qxF -- "$job" <<<"$current" || ! grep -qs 'claude-maintenance hook' "$root"/.claude/settings{,.local}.json; then
+      if [ "$busy" = idle ]; then continue; fi
+      knows=other
+    fi
     if [ ${#name} -gt $width ]; then width=${#name}; fi
     names+=("$name"); i=$((${#names[@]} - 1))
     if active; then
-      if ! grep -qs 'claude-maintenance hook' "$root"/.claude/settings{,.local}.json; then
-        if [ "$busy" = idle ]; then rows[i]="💤 idle, not part of it"; else rows[i]="🟢 $busy, not part of it"; fi
-        continue
-      fi
+      if [ "$knows" = other ]; then rows[i]="🟢 $busy, not part of it"; continue; fi
       case $knows,$busy in
         "paused $(cat "$flag"),waiting for you" | "on $(cat "$flag"),waiting for you") rows[i]="🟡 waiting for you" ;;
         "paused $(cat "$flag"),running a command" | "on $(cat "$flag"),running a command") rows[i]="$blink🟡 running a command" ;;
@@ -110,7 +115,8 @@ session_list() {
     elif [ "$busy" = idle ]; then rows[i]="💤 idle"
     else rows[i]="🟢 $busy"
     fi
-  done < <(jq -r '.[] | select(.pid != null) | [.sessionId, .name // .sessionId, .status // "?", .cwd // "?", .pid] | @tsv' <<<"$live")
+  done < <(jq -r '.[] | select(.pid != null) | [.sessionId, .id // "?", .name // .sessionId, .status // "?", .cwd // "?", .pid] | @tsv' <<<"$live")
+  if [ ${#rows[@]} = 0 ]; then echo "  💤 nothing is running"; fi
   for i in "${!rows[@]}"; do printf '  %s %-*s  %s\n' "${rows[i]%% *}" "$width" "${names[i]}" "${rows[i]#* }"; done
   return $all
 }
@@ -155,14 +161,16 @@ case "${1:-status}" in
   on)
     hours=${2:-4}
     [[ $hours =~ ^[1-9][0-9]{0,3}$ ]] || { echo "HOURS must be a whole number from 1 to 9999" >&2; exit 2; }
-    if ! active; then date +%s%N >"$flag"; fi  # a new end time is the same window
+    was=on; if ! active; then was=off; date +%s%N >"$flag"; fi  # a new end time is the same window
     touch -d "+$hours hours" "$flag"
+    if [ $was = on ]; then write_log "still on, now until $(end)"; else write_log "on until $(end)"; fi
     arm_end
     if [ -d "$sessions" ]; then find "$sessions" -type f -mtime +7 -delete; fi  # sessions that never came back
     sync "$flag" "$end_timer"  # a restart right after this must not lose it
     echo "maintenance on until $(end); running sessions are told to pause with their next prompt"
     echo "before you restart the machine: claude-maintenance wait" ;;
   off)
+    if active; then write_log off; fi
     rm -f "$flag"
     disarm_end
     claude-autostart start
@@ -171,6 +179,12 @@ case "${1:-status}" in
     now=$(view) || true
     echo "${now//"$blink"/}" ;;
   wait) wait_paused ;;
+  ended)  # run by claude-maintenance-end.service, also at the next boot if the machine was off at the end
+    if active; then exit 0; fi
+    if [ -e "$flag" ]; then write_log "over, by time" "--reference=$flag"; rm "$flag"; fi
+    disarm_end
+    claude-autostart start ;;
+  log) tail -n 20 "$log" 2>/dev/null || echo "nothing yet" ;;
   active) active && end ;;
   hook) hook ;;
   paused) paused ;;

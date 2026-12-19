@@ -1,6 +1,5 @@
 import json
 
-import pytest
 from conftest import Home, needs_jq
 
 pytestmark = needs_jq
@@ -9,28 +8,24 @@ pytestmark = needs_jq
 def absent(home: Home, *sessions: dict[str, object]) -> bool:
     (home.path / "sessions.json").write_text(json.dumps(sessions))
     home.fake("claude", f"cat '{home.path}/sessions.json'")
-    return home.run("claude-session-absent", "alpha", "/repo").returncode == 0
+    return home.run("claude-session-absent", "alpha").returncode == 0
 
 
-def test_absent_without_a_live_session(home: Home) -> None:
-    assert absent(home)
-    assert absent(home, {"name": "alpha", "cwd": "/repo"})  # no pid: stopped
+def test_only_the_session_started_last_counts(home: Home) -> None:
+    other = {"id": "0", "name": "alpha", "cwd": "/repo", "pid": 1}
+    assert absent(home, other)
+    home.run("claude-session-current", "set", "alpha", "1")
+    assert absent(home, other)
+    assert absent(home, {"id": "1"})  # no pid: stopped
+    assert not absent(home, other, {"id": "1", "pid": 1})
+    home.run("claude-session-current", "set", "alpha", "2")
+    assert absent(home, other, {"id": "1", "pid": 1})
 
 
-@pytest.mark.parametrize(
-    "session",
-    [
-        {"name": "alpha", "cwd": "/elsewhere"},
-        {"name": "x", "cwd": "/repo"},
-        {"name": "x", "cwd": "/repo/.claude/worktrees/y"},
-    ],
-)
-def test_a_live_session_by_name_or_folder_counts(home: Home, session: dict[str, object]) -> None:
-    assert not absent(home, {**session, "pid": 1})
-
-
-def test_a_similar_folder_is_another_project(home: Home) -> None:
-    assert absent(home, {"name": "x", "cwd": "/repo2", "pid": 1})
+def test_a_session_from_before_the_last_boot_does_not_count(home: Home) -> None:
+    home.run("claude-session-current", "set", "alpha", "1")
+    home.restart()
+    assert absent(home, {"id": "1", "pid": 1})
 
 
 def test_nothing_starts_during_maintenance(home: Home) -> None:
@@ -40,6 +35,9 @@ def test_nothing_starts_during_maintenance(home: Home) -> None:
     assert absent(home)
 
 
-def test_nothing_starts_when_the_sessions_cannot_be_listed(home: Home) -> None:
+def test_nothing_starts_when_it_is_unclear_what_runs(home: Home) -> None:
+    home.run("claude-session-current", "set", "alpha", "1")
     home.fake("claude", "exit 1")
-    assert home.run("claude-session-absent", "alpha", "/repo").returncode == 1
+    assert home.run("claude-session-absent", "alpha").returncode == 1
+    home.run("claude-session-current", "set", "alpha", "unknown")
+    assert not absent(home)

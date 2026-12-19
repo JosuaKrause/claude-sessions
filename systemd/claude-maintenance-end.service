@@ -2,4 +2,4 @@
 Description=Start the missing Claude sessions at the end of maintenance
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/claude-autostart start
+ExecStart=%h/.local/bin/claude-maintenance ended

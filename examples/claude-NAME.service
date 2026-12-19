@@ -9,5 +9,5 @@ KillMode=process
 TimeoutStartSec=10min
 # what the session finds its tools with; add your own folders
 Environment="PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-ExecCondition=%h/.local/bin/claude-session-absent NAME %h/path/to/project
+ExecCondition=%h/.local/bin/claude-session-absent NAME
 ExecStart=%h/.local/bin/claude-start-session NAME %h/path/to/project "Started automatically. Read TASKS.md and follow it."
