@@ -1,0 +1,14 @@
+[Unit]
+Description=Start the Claude session NAME if none is running
+# Optional: start only if a file exists, or with ! only if it doesn't.
+#ConditionPathExists=!%h/path/to/project/STANDBY
+[Service]
+Type=oneshot
+# the session keeps running after the start script ends, and when the timer fires again
+KillMode=process
+TimeoutStartSec=10min
+# what the session finds its tools with; add your own folders
+Environment="PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+WorkingDirectory=%h/path/to/project
+ExecCondition=%h/.local/bin/claude-session-absent NAME %h/path/to/project
+ExecStart=%h/.local/bin/claude-start-session NAME %h/path/to/project "Started automatically. Read TASKS.md and follow it."

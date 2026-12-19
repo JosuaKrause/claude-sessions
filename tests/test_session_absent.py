@@ -9,18 +9,18 @@ pytestmark = needs_jq
 def absent(home: Home, *sessions: dict[str, object]) -> bool:
     (home.path / "sessions.json").write_text(json.dumps(sessions))
     home.fake("claude", f"cat '{home.path}/sessions.json'")
-    return home.run("claude-session-absent", "homemng", "/repo").returncode == 0
+    return home.run("claude-session-absent", "alpha", "/repo").returncode == 0
 
 
 def test_absent_without_a_live_session(home: Home) -> None:
     assert absent(home)
-    assert absent(home, {"name": "homemng", "cwd": "/repo"})  # no pid: stopped
+    assert absent(home, {"name": "alpha", "cwd": "/repo"})  # no pid: stopped
 
 
 @pytest.mark.parametrize(
     "session",
     [
-        {"name": "homemng", "cwd": "/elsewhere"},
+        {"name": "alpha", "cwd": "/elsewhere"},
         {"name": "x", "cwd": "/repo"},
         {"name": "x", "cwd": "/repo/.claude/worktrees/y"},
     ],
@@ -42,4 +42,4 @@ def test_nothing_starts_during_maintenance(home: Home) -> None:
 
 def test_nothing_starts_when_the_sessions_cannot_be_listed(home: Home) -> None:
     home.fake("claude", "exit 1")
-    assert home.run("claude-session-absent", "homemng", "/repo").returncode == 1
+    assert home.run("claude-session-absent", "alpha", "/repo").returncode == 1

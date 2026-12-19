@@ -1,7 +1,7 @@
 [project]
 name = "claude-sessions"
 version = "0.1.0"
-description = "Starts the long-running Claude sessions on this machine, and maintenance mode for them"
+description = "Starts long-running Claude Code sessions with systemd, and a maintenance mode that asks them to pause"
 license = "MIT"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -26,15 +26,15 @@ def repo(home: Home) -> Path:
 
 def started(home: Home, repo: Path, *sessions: Mapping[str, object]) -> str:
     (home.path / "sessions.json").write_text(json.dumps(sessions))
-    home.run("claude-start-session", "homemng", str(repo), "read this; don't split it")
+    home.run("claude-start-session", "alpha", str(repo), "read this; don't split it")
     log = home.path / "started"
     return log.read_text() if log.exists() else ""
 
 
 def test_starts_one_session_in_the_folder(home: Home, repo: Path) -> None:
-    stopped = {"name": "homemng", "cwd": str(repo), "state": "stopped"}
+    stopped = {"name": "alpha", "cwd": str(repo), "state": "stopped"}
     elsewhere = {"name": "x", "cwd": "/elsewhere", "pid": 1}
-    expected = f"{repo.resolve()}|--bg -n homemng read this; don't split it\n"
+    expected = f"{repo.resolve()}|--bg -n alpha read this; don't split it\n"
     assert started(home, repo, stopped, elsewhere) == expected
 
 
@@ -55,4 +55,4 @@ def test_not_when_maintenance_starts_during_the_wait(home: Home, repo: Path) -> 
 
 
 def test_needs_all_arguments(home: Home, repo: Path) -> None:
-    assert home.run("claude-start-session", "homemng", str(repo)).returncode == 2
+    assert home.run("claude-start-session", "alpha", str(repo)).returncode == 2

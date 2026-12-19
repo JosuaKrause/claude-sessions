@@ -21,6 +21,10 @@ class Home:
         self.flag.parent.mkdir()
         for f in (REPO / "bin").iterdir():
             (self.bin / f.name).symlink_to(f)
+        units = path / ".config/systemd/user"
+        units.mkdir(parents=True)
+        for name in ("alpha", "beta"):
+            (units / f"claude-{name}.timer").touch()
         # systemctl: notes every call in `systemctl.log`; a timer is on if enabled/NAME.timer exists
         self.enabled = path / "enabled"
         self.enabled.mkdir()
