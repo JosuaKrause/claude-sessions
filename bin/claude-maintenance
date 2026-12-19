@@ -74,7 +74,8 @@ paused() {
   else note "$CLAUDE_CODE_SESSION_ID" over; echo "Maintenance over: resume."; fi
 }
 
-# Every running session with an icon; $blink before a dot that 'wait' lets blink.
+# Every running session with an icon; $blink before a dot that 'wait' lets blink. The icons mean the same
+# whether maintenance is on or off: 🟢 works as usual, 🟡 in between, 🔴 not told yet, 💤 does nothing.
 # Exit 0 if maintenance is on and all that take part have paused.
 blink=$'\1'
 session_list() {
@@ -89,11 +90,11 @@ session_list() {
     names+=("$name"); i=$((${#names[@]} - 1))
     if active; then
       if ! grep -qs 'claude-maintenance hook' "$root"/.claude/settings{,.local}.json; then
-        if [ "$busy" = idle ]; then rows[i]="💤 idle, not part of it"; else rows[i]="🔴 $busy, not part of it"; fi
+        if [ "$busy" = idle ]; then rows[i]="💤 idle, not part of it"; else rows[i]="🟢 $busy, not part of it"; fi
         continue
       fi
       case $knows,$busy in
-        "paused $(cat "$flag"),idle") rows[i]="🟢 paused"; continue ;;
+        "paused $(cat "$flag"),idle") rows[i]="💤 paused"; continue ;;
         "paused $(cat "$flag"),"*) rows[i]="$blink🟡 paused, finishing up" ;;
         "on $(cat "$flag"),idle") rows[i]="🟡 told, idle, not paused yet" ;;
         "on $(cat "$flag"),"*) rows[i]="$blink🟡 wrapping up" ;;

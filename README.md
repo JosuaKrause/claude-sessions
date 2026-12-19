@@ -65,11 +65,12 @@ there is no network, or a condition in its service file isn't met.
 
     $ claude-maintenance status
     maintenance on until Sat 2026-12-19 10:35
-      🟢 mybot     paused
+      💤 mybot     paused
       🟡 reviewer  wrapping up
       🔴 research  not told yet
       💤 scratch   idle, not part of it
 
+🟢 works as usual, 🟡 is in between, 🔴 hasn't been told yet, 💤 does nothing (idle or paused).
 In a terminal, `wait` keeps the list up to date, and the yellow dot of a session that is still busy blinks.
 
 While it's on, no session is started. When it ends, by `off` or by time, the missing sessions are started if

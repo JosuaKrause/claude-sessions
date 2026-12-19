@@ -124,7 +124,7 @@ def test_status_shows_every_session(home: Home) -> None:
     assert status(home) == ["🟡 a    told, idle, not paused yet", "🟡 bbb  paused, finishing up"]
     home.paused("a")
     home.live({"sessionId": "a"}, {"sessionId": "bbb"})
-    assert status(home) == ["🟢 a    paused", "🟢 bbb  paused", "all that take part have paused"]
+    assert status(home) == ["💤 a    paused", "💤 bbb  paused", "all that take part have paused"]
     assert home.hook("a") == ""  # a paused session isn't told again
     home.maintenance("off")
     assert home.hook("a") == OVER
@@ -144,7 +144,7 @@ def test_wait_until_all_have_paused(home: Home) -> None:
     assert r.returncode == 0
     assert (
         r.stdout
-        == "  🟡 a  told, idle, not paused yet\n  🟢 a  paused\nall that take part have paused\n"
+        == "  🟡 a  told, idle, not paused yet\n  💤 a  paused\nall that take part have paused\n"
     )
 
 
@@ -169,7 +169,7 @@ sed -i 's/busy/idle/' "$HOME/.local/bin/claude\"""",
     os.close(theirs)
     out = os.read(ours, 65536).decode()
     assert "  🟡 a  wrapping up" in out and "     a  wrapping up" in out
-    assert "  🟢 a  paused" in out and "\x01" not in out and out.endswith("\x1b[?7h\x1b[?25h")
+    assert "  💤 a  paused" in out and "\x01" not in out and out.endswith("\x1b[?7h\x1b[?25h")
 
 
 @needs_jq
@@ -218,7 +218,7 @@ def test_other_sessions_do_not_hold_it_up(home: Home) -> None:
     )
     assert status(home) == ["🟢 by hand  working"]
     home.maintenance("on")
-    assert status(home) == ["🔴 by hand  working, not part of it", "all that take part have paused"]
+    assert status(home) == ["🟢 by hand  working, not part of it", "all that take part have paused"]
 
 
 def test_paused_is_for_claude(home: Home) -> None:
