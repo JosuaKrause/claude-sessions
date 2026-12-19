@@ -5,7 +5,7 @@ maintenance mode.
 
 | File | What it does |
 |---|---|
-| `bin/claude-maintenance` | Maintenance mode on/off; registered sessions are told when it changes |
+| `bin/claude-maintenance` | Maintenance mode on/off, and the hook that tells running sessions |
 | `bin/claude-autostart` | Sets up or stops the automatic start, for all sessions or one |
 | `bin/claude-session-absent` | Run by the services before a start: no second session, none during maintenance |
 | `bin/claude-start-session` | Starts a background session in a folder once the network is up, unless one is there |
@@ -39,26 +39,21 @@ Commit every change once it's done. The repo is local, without a remote.
 
     claude-maintenance on [HOURS]   # 4 by default; ends by itself, also across reboots
     claude-maintenance off
-    claude-maintenance status       # also: which sessions are registered, and who has confirmed
+    claude-maintenance status       # also: which running sessions have been told, and who is still busy
 
-While it's on, no session is started. Running sessions keep running; registered ones are told to pause.
+While it's on, no session is started. When it ends, by `off` or by time, the missing sessions are started if
+their automatic start is on; for the end by time, `on` writes `claude-maintenance-end.timer`.
 
-### Registering a session
+### Telling running sessions
 
-A session runs this as a background command (Claude Code's `run_in_background`):
+A project whose sessions should pause has this in its `.claude/settings.json`, for both events:
 
-    claude-maintenance listen NAME
+    "SessionStart": [{"hooks": [{"type": "command", "asyncRewake": true, "timeout": 86400,
+      "command": "[ ! -x ~/.local/bin/claude-maintenance ] || exec ~/.local/bin/claude-maintenance hook"}]}],
+    "Stop": [ the same ]
 
-It waits until maintenance starts or ends, prints what happened and the next command, and exits, which wakes
-the session. Once the session has wrapped up (or resumed), it runs that command, `claude-maintenance listen NAME
-CHANGE`: this confirms the change and waits for the next one.
-
-- Each maintenance window has an id, and the last confirmed change of each session is kept in
-  `~/.local/state/claude-maintenance/listeners/`. So a change during a restart is told when the session registers
-  again; an unconfirmed one is told again, and a confirmed end isn't.
-- A session that registers without a CHANGE is always told when maintenance is on.
-- A window that started and ended while nobody listened is skipped.
-- `claude-maintenance forget NAME` removes a session.
-
-A new session has to register again. homemng has a prompt hook for that (`tools/maintenance_hook.sh` there),
-silent unless maintenance is on or the session isn't registered.
+Claude does nothing for it. The hook waits in the background of the session, looking at the flag file every 5
+seconds, and ends with the session. When maintenance starts or ends, it exits with code 2, and Claude Code passes
+its message to Claude, waking an idle session. Each change is told once per session; one that came while
+the session was stopped is told when it resumes. A session that starts, resumes or is compacted while maintenance is
+on is told (again), also after `/clear`. Sessions of other projects hear nothing.

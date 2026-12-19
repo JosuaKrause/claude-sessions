@@ -1,27 +1,25 @@
+import json
 import os
 import subprocess
 import time
 
 import pytest
-from conftest import Home
+from conftest import Home, needs_jq
+
+pytestmark = needs_jq
+TIMER = ".config/systemd/user/claude-maintenance-end.timer"
 
 
-def waits(p: subprocess.Popen[str]) -> None:
+def quiet(p: subprocess.Popen[str]) -> subprocess.Popen[str]:
     with pytest.raises(subprocess.TimeoutExpired):
         p.wait(timeout=0.5)
-
-
-def told(p: subprocess.Popen[str], what: str) -> str:
-    """The listener said `maintenance WHAT`; return the change it asks to confirm."""
-    out = p.communicate(timeout=5)[0]
-    assert p.returncode == 0 and f"MAINTENANCE {what}" in out
-    return out.split()[-1]
-
-
-def listening(home: Home, *args: str) -> subprocess.Popen[str]:
-    p = home.listen(*args)
-    waits(p)
     return p
+
+
+def told(p: subprocess.Popen[str], what: str) -> None:
+    """The hook woke the session and said that maintenance is WHAT."""
+    err = p.communicate(timeout=5)[1]
+    assert p.returncode == 2 and f"Maintenance is {what}" in err
 
 
 def next_window(home: Home) -> None:
@@ -39,96 +37,123 @@ def test_on_off_active_status(home: Home) -> None:
     assert home.maintenance("active").returncode == 1
 
 
-def test_start_and_end_are_each_told_once(home: Home) -> None:
-    p = listening(home, "a")
+def test_a_timer_starts_the_sessions_when_the_time_is_up(home: Home) -> None:
     home.maintenance("on")
-    change = told(p, "ON")
-    p = listening(home, "a", change)
-    home.maintenance("on", "8")  # a new end time is the same window
-    waits(p)
+    end = int(home.flag.stat().st_mtime)
+    timer = (home.path / TIMER).read_text()
+    assert f"OnCalendar=@{end + 1}\n" in timer and "Persistent=true" in timer
+    assert home.calls("restart") == ["restart claude-maintenance-end.timer"]
+    home.maintenance("on", "8")
+    assert f"OnCalendar=@{end + 1}\n" not in (home.path / TIMER).read_text()
     home.maintenance("off")
-    p = listening(home, "a", told(p, "OFF"))
+    assert not (home.path / TIMER).exists()
+
+
+def test_start_and_end_are_each_told_once(home: Home) -> None:
+    p = quiet(home.hook("a", "SessionStart"))
+    home.maintenance("on")
+    told(p, "on")
+    p = quiet(home.hook("a"))
+    home.maintenance("on", "8")  # a new end time is the same window
+    quiet(p)
+    home.maintenance("off")
+    told(p, "over")
+    p = quiet(home.hook("a"))
     next_window(home)
-    told(p, "ON")
+    told(p, "on")
 
 
 def test_running_out_is_told(home: Home) -> None:
     home.maintenance("on")
-    p = listening(home, "a", told(home.listen("a"), "ON"))
+    told(home.hook("a"), "on")
+    p = quiet(home.hook("a"))
     home.run_out()
-    told(p, "OFF")
+    told(p, "over")
 
 
-def test_end_during_a_restart_is_told_until_confirmed(home: Home) -> None:
+def test_the_end_while_stopped_is_told_at_the_resume(home: Home) -> None:
     home.maintenance("on")
-    listening(home, "a", told(home.listen("a"), "ON")).kill()
+    told(home.hook("a"), "on")
     home.run_out()
-    told(home.listen("a"), "OFF")
-    change = told(home.listen("a"), "OFF")
-    listening(home, "a", change).kill()
-    listening(home, "a")
+    told(home.hook("a", "SessionStart"), "over")
+    quiet(home.hook("a"))
 
 
-def test_a_session_restarted_while_on_is_told(home: Home) -> None:
+def test_a_session_start_while_on_is_told_again(home: Home) -> None:
     home.maintenance("on")
-    listening(home, "a", told(home.listen("a"), "ON")).kill()
-    told(home.listen("a"), "ON")
+    told(home.hook("a", "SessionStart"), "on")
+    quiet(home.hook("a")).kill()
+    told(home.hook("a", "SessionStart"), "on")
+
+
+def test_a_new_session_after_maintenance_hears_nothing(home: Home) -> None:
+    home.maintenance("on")
+    home.run_out()
+    quiet(home.hook("new", "SessionStart"))
 
 
 def test_a_window_missed_completely_is_skipped(home: Home) -> None:
-    listening(home, "a").kill()
+    quiet(home.hook("a")).kill()
     home.maintenance("on")
     home.run_out()
-    listening(home, "a")
+    quiet(home.hook("a"))
 
 
-def test_a_new_window_is_not_taken_for_the_confirmed_one(home: Home) -> None:
+def test_only_the_newest_hook_of_a_session_waits(home: Home) -> None:
+    old, other = quiet(home.hook("a")), quiet(home.hook("b"))
+    new = quiet(home.hook("a"))
+    assert old.communicate(timeout=5)[1] == "" and old.returncode == 0
     home.maintenance("on")
-    change = told(home.listen("a"), "ON")
-    home.run_out()
-    next_window(home)
-    assert told(home.listen("a", change), "ON") != change
+    told(new, "on")
+    told(other, "on")
+
+
+def test_a_cleared_session_is_told_once_and_again_after_the_clear(home: Home) -> None:
+    old = quiet(home.hook("before", process="p"))
+    new = quiet(home.hook("after", "SessionStart", process="p"))
+    assert old.communicate(timeout=5)[1] == "" and old.returncode == 0
+    home.maintenance("on")
+    told(new, "on")
+    told(home.hook("cleared", "SessionStart", process="p"), "on")
+    home.maintenance("off")
+    told(home.hook("cleared", process="p"), "over")
+
+
+def test_the_hook_belongs_to_the_process_above_its_shell(home: Home) -> None:
+    cmd = ["sh", "-c", f"'{home.bin}/claude-maintenance' hook; :"]
+    p = subprocess.Popen(cmd, env=home.env, stdin=subprocess.PIPE, text=True)
+    home.started.append(p)
+    assert p.stdin
+    p.stdin.write('{"session_id": "a", "hook_event_name": "Stop"}')
+    p.stdin.close()
+    time.sleep(0.5)
+    pid_file = home.path / f".local/state/claude-maintenance/sessions/{os.getpid()}.pid"
+    assert pid_file.exists()
+    pid_file.unlink()  # ends it
+
+
+def test_status_lists_running_sessions_with_the_hook(home: Home) -> None:
+    live = [
+        {"name": "homemng", "sessionId": "a", "pid": 1, "status": "busy"},
+        {"name": "nappy", "sessionId": "b", "pid": 2, "status": "idle"},
+        {"name": "by hand", "sessionId": "c", "pid": 3, "status": "idle"},
+    ]
+    home.fake("claude", f"echo '{json.dumps(live)}'")
+    quiet(home.hook("a")).kill()
+    home.maintenance("on")
+    told(home.hook("b"), "on")
+    lines = home.maintenance("status").stdout.splitlines()[1:]
+    assert lines == ["  homemng: not told yet, busy", "  nappy: told, idle"]
 
 
 def test_flag_file_of_the_first_version_has_no_id(home: Home) -> None:
     home.flag.touch()
     later = time.time() + 99
     os.utime(home.flag, (later, later))
-    change = told(home.listen("a"), "ON")
-    assert change == "on:0"
-    p = listening(home, "a", change)
-    home.maintenance("off")
-    assert told(p, "OFF") == "off:0"
+    told(home.hook("a"), "on")
+    quiet(home.hook("a"))
 
 
-def test_sessions_are_independent_and_can_be_forgotten(home: Home) -> None:
-    a, b = listening(home, "a"), listening(home, "b")
-    home.maintenance("on")
-    told(a, "ON")
-    told(b, "ON")
-    home.maintenance("forget", "b")
-    status = home.maintenance("status").stdout
-    assert "  a: " in status and "  b: " not in status
-
-
-def test_the_newest_listener_of_a_name_wins(home: Home) -> None:
-    old, new = listening(home, "a"), listening(home, "a")
-    assert "replaced" in old.communicate(timeout=5)[0]
-    home.maintenance("on")
-    told(new, "ON")
-
-
-def test_status_shows_who_has_confirmed(home: Home) -> None:
-    home.maintenance("on")
-    change = told(home.listen("a"), "ON")
-    assert "  a: has not confirmed it yet, not listening\n" in home.maintenance("status").stdout
-    p = listening(home, "a", change)
-    assert "  a: has dealt with it, listening\n" in home.maintenance("status").stdout
-    p.kill()
-    p.wait()
-    assert "  a: has dealt with it, not listening\n" in home.maintenance("status").stdout
-
-
-@pytest.mark.parametrize("args", ["listen", "listen ../x", "listen a x", "on 0", "forget", "nope"])
+@pytest.mark.parametrize("args", ["on 0", "on x", "listen a", "nope"])
 def test_refuses_bad_arguments(home: Home, args: str) -> None:
     assert home.maintenance(*args.split()).returncode == 2

@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -58,9 +59,16 @@ esac""",
     def maintenance(self, *args: str) -> subprocess.CompletedProcess[str]:
         return self.run("claude-maintenance", *args)
 
-    def listen(self, *args: str) -> subprocess.Popen[str]:
-        cmd = [str(self.bin / "claude-maintenance"), "listen", *args]
-        p = subprocess.Popen(cmd, env=self.env, stdout=subprocess.PIPE, text=True)
+    def hook(self, session: str, event: str = "Stop", process: str = "") -> subprocess.Popen[str]:
+        """Start the hook as Claude Code does: JSON on stdin, then left running."""
+        cmd = [str(self.bin / "claude-maintenance"), "hook"]
+        pipe = subprocess.PIPE
+        env = {**self.env, "CLAUDE_MAINTENANCE_OWNER": process or f"process-of-{session}"}
+        p = subprocess.Popen(cmd, env=env, stdin=pipe, stderr=pipe, text=True)
+        assert p.stdin
+        p.stdin.write(json.dumps({"session_id": session, "hook_event_name": event}))
+        p.stdin.close()
+        p.stdin = None
         self.started.append(p)
         return p
 
