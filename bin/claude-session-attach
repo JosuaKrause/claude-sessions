@@ -11,6 +11,9 @@ id=$(claude-session-current of "$1") || id=
 [ "$id" != unknown ] || fail "$1 was started, but its id is unknown; find it in: claude agents"
 jq -e --arg id "$id" 'any(.[]; .pid != null and .id == $id)' <<<"$list" >/dev/null ||
   fail "$1 isn't running; to start the missing sessions: claude-autostart start"
+# The list of sessions (←) opens in this folder and asks to trust it: over SSH that would be the home folder, each time
+dir=$(jq -r --arg id "$id" 'first(.[] | select(.id == $id) | .cwd // empty)' <<<"$list")
+[ ! -d "$dir" ] || cd "$dir"
 # Ctrl+Z in the session ends "claude attach", but in the list of sessions (←) it suspends it, which without a shell
 # above it (ssh HOST COMMAND) would leave a dead terminal. So run it as a job, and end it when it is suspended.
 set -m

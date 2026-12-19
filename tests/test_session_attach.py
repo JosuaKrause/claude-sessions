@@ -32,6 +32,18 @@ def test_never_an_old_or_a_stopped_one(home: Home) -> None:
     assert "unknown" in attach(home, old).stderr
 
 
+def test_opens_in_the_folder_of_the_session(home: Home) -> None:
+    home.run("claude-session-current", "set", "alpha", "2")
+    folder = home.path / "my project"
+    folder.mkdir()
+    sessions = [{"id": "1", "pid": 1, "cwd": "/"}, {"id": "2", "pid": 2, "cwd": str(folder)}]
+    (home.path / "sessions.json").write_text(json.dumps(sessions))
+    home.fake("claude", '[ $1 != agents ] || exec cat "$HOME/sessions.json"; pwd')
+    assert home.run("claude-session-attach", "alpha").stdout == f"{folder}\n"
+    folder.rmdir()  # gone: still opens
+    assert home.run("claude-session-attach", "alpha").returncode == 0
+
+
 def test_ends_when_the_view_is_suspended(home: Home) -> None:
     home.run("claude-session-current", "set", "alpha", "2")
     home.fake(
