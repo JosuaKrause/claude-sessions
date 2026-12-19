@@ -37,11 +37,11 @@ def test_each_session_is_told_once_at_the_start_and_once_at_the_end(home: Home) 
     assert home.hook() == ""
     home.maintenance("on")
     first = home.hook()
-    assert first.startswith("Maintenance until ") and first.count("\n") == 1
+    assert first.startswith("Maintenance: ") and first.count("\n") == 1
     assert home.hook() == ""
     home.maintenance("on", "8")  # a new end time is no news
     assert home.hook() == ""
-    assert home.hook("cleared").startswith("Maintenance until ")
+    assert home.hook("cleared").startswith("Maintenance: ")
     home.run_out()
     assert home.hook() == OVER and home.hook() == ""
     assert home.hook("new") == ""
@@ -55,10 +55,10 @@ def test_a_new_window_between_two_prompts_is_told(home: Home) -> None:
     assert home.hook() != ""
     home.maintenance("off")
     home.maintenance("on")
-    assert home.hook().startswith("Maintenance until ") and home.hook() == ""
+    assert home.hook().startswith("Maintenance: ") and home.hook() == ""
     home.run_out()
     home.maintenance("on")
-    assert home.hook().startswith("Maintenance until ") and home.hook() == ""
+    assert home.hook().startswith("Maintenance: ") and home.hook() == ""
     home.maintenance("off")
     assert home.hook() == OVER
 

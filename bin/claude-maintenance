@@ -53,8 +53,7 @@ hook() {
     # at a SessionStart always: a resumed or compacted session may not know it any more
     if [ "$event" != SessionStart ] && [ -e "$marker" ] && cmp -s "$flag" "$marker"; then return; fi
     mkdir -p "$told"; cat "$flag" >"$marker"
-    echo "Maintenance until $(date -r "$flag" '+%a %H:%M'): wrap up, commit, pause; start nothing new unless the" \
-      "user asks, until told it's over."
+    echo "Maintenance: wrap up, commit, pause. Until told it's over, start nothing new unless the user asks."
     steps="${CLAUDE_PROJECT_DIR:-.}/.claude/maintenance.md"
     if [ -r "$steps" ]; then cat "$steps"; fi
   elif [ -e "$marker" ]; then
