@@ -142,10 +142,10 @@ def test_wait_until_all_have_paused(home: Home) -> None:
     home.fake("sleep", "CLAUDE_CODE_SESSION_ID=a claude-maintenance paused")
     r = home.maintenance("wait")
     assert r.returncode == 0
-    assert (
-        r.stdout
-        == "  🟡 a  told, idle, not paused yet\n  💤 a  paused\nall that take part have paused\n"
-    )
+    first, second = r.stdout.split("maintenance on until ")[1:]
+    assert first.endswith("\n  🟡 a  told, idle, not paused yet\n")
+    assert second.endswith("\n  💤 a  paused\nall that take part have paused\n")
+    assert r.stdout.endswith(home.maintenance("status").stdout)  # the same view
 
 
 @needs_jq

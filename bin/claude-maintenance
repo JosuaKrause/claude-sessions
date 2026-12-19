@@ -110,7 +110,14 @@ session_list() {
   return $all
 }
 
-# Shows the sessions until all have paused: in a terminal in place, with blinking dots, otherwise again at
+# What 'status' prints, and 'wait' again and again. Exit 0 as session_list.
+view() {
+  if active; then echo "maintenance on until $(end)"; else echo "maintenance off"; fi
+  session_list || return 1
+  echo "all that take part have paused"
+}
+
+# Shows the status until all have paused: in a terminal in place, with blinking dots, otherwise again at
 # every change. Exit 1 if maintenance is off or ends.
 wait_paused() {
   local now before= lines=0 all i
@@ -119,7 +126,7 @@ wait_paused() {
     printf '\e[?7l\e[?25l'
   fi
   while active; do
-    if now=$(session_list); then all=1; else all=; fi
+    if now=$(view); then all=1; else all=; fi
     if [ -t 1 ]; then
       for i in {1..8}; do
         if [ $lines -gt 0 ]; then printf '\e[%dA\e[J' "$lines"; fi
@@ -130,7 +137,7 @@ wait_paused() {
       done
     elif [ "$now" != "$before" ]; then echo "${now//"$blink"/}"; before=$now
     fi
-    if [ -n "$all" ]; then echo "all that take part have paused"; return 0; fi
+    if [ -n "$all" ]; then return 0; fi
     [ -t 1 ] || sleep 5
   done
   echo "maintenance is off" >&2
@@ -154,9 +161,8 @@ case "${1:-status}" in
     claude-autostart start
     echo "maintenance off; starting the sessions that are not running (if their claude-autostart is on)" ;;
   status)
-    if active; then echo "maintenance on until $(end)"; else echo "maintenance off"; fi
-    if list=$(session_list); then list+=$'\n'"all that take part have paused"; fi
-    if [ -n "$list" ]; then echo "${list//"$blink"/}"; fi ;;
+    now=$(view) || true
+    echo "${now//"$blink"/}" ;;
   wait) wait_paused ;;
   active) active && end ;;
   hook) hook ;;
