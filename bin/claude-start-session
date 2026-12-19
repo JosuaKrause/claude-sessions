@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# usage: claude-start-session NAME FOLDER PROMPT
+# Keep one Claude session per project folder: start a background session called NAME in FOLDER with
+# PROMPT, unless claude-session-absent finds a live one there (interactive ones count too) or
+# maintenance is on. Run by the services at boot and hourly; safe to run at any time.
+#
+# A background session stays up while it works or has a scheduled task pending; an idle one is
+# stopped after about an hour (code.claude.com/docs/en/agent-view.md, "The supervisor process").
+set -euo pipefail
+[ $# -eq 3 ] || { echo "usage: claude-start-session NAME FOLDER PROMPT" >&2; exit 2; }
+name=$1 prompt=$3
+export PATH="$HOME/.local/bin:$PATH"
+cd "$2"
+
+# After a boot the network can take a while, and Claude needs it.
+for _ in $(seq "${CLAUDE_START_NETWORK_TRIES:-60}"); do
+  curl -s -o /dev/null --max-time 5 https://api.anthropic.com && online=1 && break
+  sleep 5
+done
+[ -n "${online:-}" ] || { echo "$name: no network; not starting" >&2; exit 1; }
+
+# The service asked before, but the wait can be long: a session or maintenance may have started since.
+claude-session-absent "$name" "$(pwd -P)" || exit 0
+
+claude --bg -n "$name" "$prompt"

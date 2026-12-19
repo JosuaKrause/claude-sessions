@@ -1,7 +1,7 @@
 [Unit]
 Description=Start the household Claude session if none is running
 ConditionPathExists=!%h/workspace/homemng/state/STANDBY
-ConditionPathExists=%h/workspace/homemng/tools/start_session.sh
+ConditionPathExists=%h/.local/bin/claude-start-session
 After=xvfb.service
 [Service]
 Type=oneshot
@@ -12,4 +12,4 @@ WorkingDirectory=%h/workspace/homemng
 Environment="PATH=%h/.local/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib"
 Environment=CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h
 ExecCondition=%h/.local/bin/claude-session-absent homemng %h/workspace/homemng
-ExecStart=/bin/bash %h/workspace/homemng/tools/start_household.sh
+ExecStart=%h/.local/bin/claude-start-session homemng %h/workspace/homemng "Started by claude-homemng.service, probably after a reboot. Follow the session-start output and CLAUDE.md: read state/now.md, re-create the household check cron job if CronList doesn't show it, then run one household check now (tools/check-prompt.md)."

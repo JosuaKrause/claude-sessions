@@ -7,10 +7,12 @@ maintenance mode.
 |---|---|
 | `bin/claude-maintenance` | Maintenance mode on/off; registered sessions are told when it changes |
 | `bin/claude-session-absent` | Run by the services before a start: no second session, none during maintenance |
+| `bin/claude-start-session` | Starts a background session in a folder once the network is up, unless one is there |
 | `systemd/` | One service and timer per session: shortly after a boot, then hourly |
 | `install.sh` | Links all of this into `~/.local/bin` and `~/.config/systemd/user` |
 
-The services call `tools/start_session.sh` and `tools/start_household.sh` in the homemng repo.
+What a session is told at its start is in its service file. To add a session, copy a service and a timer,
+change name, folder and prompt, and add the timer to `install.sh`.
 
 ## Changing something
 
