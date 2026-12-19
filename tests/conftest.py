@@ -1,0 +1,65 @@
+import os
+import shutil
+import subprocess
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).parent.parent
+
+
+class Home:
+    """A throwaway home folder with the commands linked into it, as install.sh does."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.bin = path / ".local/bin"
+        self.flag = path / ".config/claude-maintenance"
+        self.bin.mkdir(parents=True)
+        self.flag.parent.mkdir()
+        for f in (REPO / "bin").iterdir():
+            (self.bin / f.name).symlink_to(f)
+        self.fake("systemctl", "exit 0")
+        self.env = {
+            **os.environ,
+            "HOME": str(path),
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "CLAUDE_MAINTENANCE_POLL_S": "0.05",
+        }
+        self.started: list[subprocess.Popen[str]] = []
+
+    def fake(self, name: str, body: str) -> None:
+        f = self.bin / name
+        f.write_text(f"#!/bin/sh\n{body}\n")
+        f.chmod(0o755)
+
+    def run(self, command: str, *args: str) -> subprocess.CompletedProcess[str]:
+        cmd = [str(self.bin / command), *args]
+        return subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=5)
+
+    def maintenance(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return self.run("claude-maintenance", *args)
+
+    def listen(self, *args: str) -> subprocess.Popen[str]:
+        cmd = [str(self.bin / "claude-maintenance"), "listen", *args]
+        p = subprocess.Popen(cmd, env=self.env, stdout=subprocess.PIPE, text=True)
+        self.started.append(p)
+        return p
+
+    def run_out(self) -> None:
+        """Let the maintenance window end by time."""
+        past = time.time() - 5
+        os.utime(self.flag, (past, past))
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Iterator[Home]:
+    h = Home(tmp_path)
+    yield h
+    for p in h.started:
+        p.kill()
+
+
+needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq")

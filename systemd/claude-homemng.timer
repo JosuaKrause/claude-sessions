@@ -1,0 +1,7 @@
+[Unit]
+Description=Start the household Claude session if none is running: after a start, then hourly
+[Timer]
+OnStartupSec=30s
+OnCalendar=hourly
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=Start the household Claude session if none is running
+ConditionPathExists=!%h/workspace/homemng/state/STANDBY
+ConditionPathExists=%h/workspace/homemng/tools/start_session.sh
+After=xvfb.service
+[Service]
+Type=oneshot
+# the session keeps running after the start script ends, and when the timer fires again
+KillMode=process
+TimeoutStartSec=10min
+WorkingDirectory=%h/workspace/homemng
+Environment="PATH=%h/.local/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib"
+Environment=CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h
+ExecCondition=%h/.local/bin/claude-session-absent homemng %h/workspace/homemng
+ExecStart=/bin/bash %h/workspace/homemng/tools/start_household.sh

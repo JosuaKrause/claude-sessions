@@ -1,0 +1,16 @@
+[Unit]
+Description=Start the nappy orchestrator if none is running
+ConditionPathExists=%h/.config/nappy/orchestrator-here
+ConditionPathExists=%h/workspace/nappy-claude/.claude/briefs/autostart-prompt.md
+ConditionPathExists=%h/workspace/homemng/tools/start_session.sh
+After=xvfb.service
+[Service]
+Type=oneshot
+# the session keeps running after the start script ends, and when the timer fires again
+KillMode=process
+TimeoutStartSec=10min
+WorkingDirectory=%h/workspace/nappy-claude
+Environment="PATH=%h/.local/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib"
+Environment=CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h
+ExecCondition=%h/.local/bin/claude-session-absent nappy-orchestrator %h/workspace/nappy-claude
+ExecStart=/bin/bash %h/workspace/homemng/tools/start_session.sh nappy-orchestrator %h/workspace/nappy-claude "Read .claude/briefs/autostart-prompt.md whole and follow it."

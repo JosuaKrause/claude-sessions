@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# usage: claude-maintenance on [HOURS] | off | status | active | listen NAME [HEARD] | forget NAME
+# While on, claude-session-absent makes claude-homemng.service and claude-nappy.service skip their
+# start; the timers stay enabled. It ends by itself after HOURS (default 4), also across reboots.
+# Running sessions are not stopped, but the registered ones are told when it starts and ends.
+# active: for scripts; exit 0 and print the end time while on, 1 otherwise.
+# listen: registers the Claude session NAME. Run it as a background command: it exits, which wakes the
+#   session, as soon as there is something to tell, and prints what to run next.
+# status: also lists the registered sessions and whether each has dealt with the latest change.
+#
+# The flag file holds the window's id (its start); its modification time is the end time. A change is
+# "on:ID" or "off:ID". listeners/NAME holds the last change the session has confirmed by passing it as
+# HEARD. An unconfirmed one is told again, so a restart in between loses nothing, and none is told twice
+# once confirmed.
+set -euo pipefail
+flag="$HOME/.config/claude-maintenance"
+dir="$HOME/.local/state/claude-maintenance/listeners"
+units=(claude-homemng.service claude-nappy.service)
+active() { [ -e "$flag" ] && [ "$(stat -c %Y "$flag")" -gt "$(date +%s)" ]; }
+end() { date -r "$flag" '+%a %F %H:%M'; }
+window() { local id=; [ -e "$flag" ] && id=$(cat "$flag"); echo "${id:-0}"; }
+change() { if active; then echo "on:$(window)"; else echo "off:$(window)"; fi; }
+# write FILE TEXT [TOUCH_DATE]: in one step, and on disk before a restart can lose it
+write() { printf '%s\n' "$2" >"$1.new.$$"; touch -d "${3:-now}" "$1.new.$$"; sync "$1.new.$$"; mv "$1.new.$$" "$1"; }
+name_ok() { [[ ${1:-} =~ ^[A-Za-z0-9_-]+$ ]] || { echo "NAME: letters, digits, - and _ only" >&2; exit 2; }; }
+listening() { local pid; pid=$(cat "$dir/$1.pid" 2>/dev/null) && [ -n "$pid" ] &&
+  tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q "claude-maintenance listen $1 "; }
+
+listen() {
+  local name=$1 heard=${2:-} now
+  mkdir -p "$dir"
+  [ -e "$dir/$name" ] || : >"$dir/$name"  # listed by status from the start
+  if [ -n "$heard" ]; then
+    [[ $heard =~ ^(on|off):[0-9]+$ ]] || { echo "HEARD looks like on:123 or off:123" >&2; exit 2; }
+    write "$dir/$name" "$heard"
+  else
+    heard=$(cat "$dir/$name" 2>/dev/null || true)
+    # no HEARD: a new or restarted session, which has to be told that maintenance is on
+    if active; then heard=; fi
+  fi
+  echo $$ >"$dir/$name.pid"
+  while [ "$(cat "$dir/$name.pid" 2>/dev/null)" = $$ ]; do
+    now=$(change)
+    if [ "$now" != "$heard" ]; then
+      if [[ $now == off:* && $heard != on:* ]]; then
+        heard=$now; write "$dir/$name" "$now"  # off before and off now: nothing to tell
+      else
+        rm -f "$dir/$name.pid"
+        if [[ $now == on:* ]]; then
+          echo "MAINTENANCE ON until $(end). Wrap up active work, commit, then pause: start nothing new."
+        else
+          echo "MAINTENANCE OFF. Resume work."
+        fi
+        echo "Once that is done, confirm it and wait for the next change; run in the background:"
+        echo "  claude-maintenance listen $name $now"
+        return
+      fi
+    fi
+    sleep "${CLAUDE_MAINTENANCE_POLL_S:-5}"
+  done
+  echo "replaced by a newer listener for $name, or forgotten; nothing to do"
+}
+
+listeners() {
+  local f name heard now; now=$(change)
+  for f in "$dir"/*; do
+    name=${f##*/}
+    [[ -f $f && $name != *.* ]] || continue
+    heard=$(cat "$f")
+    if [ "$heard" = "$now" ]; then heard="has dealt with it"; else heard="has not confirmed it yet"; fi
+    if listening "$name"; then echo "  $name: $heard, listening"; else echo "  $name: $heard, not listening"; fi
+  done
+}
+
+case "${1:-status}" in
+  on)
+    hours=${2:-4}
+    [[ $hours =~ ^[1-9][0-9]{0,3}$ ]] || { echo "HOURS must be a whole number from 1 to 9999" >&2; exit 2; }
+    if active; then id=$(window); else id=$(date +%s); fi  # a new end time is the same window
+    write "$flag" "$id" "+$hours hours"
+    echo "maintenance on until $(end); running sessions keep running"
+    echo "registered sessions are told within seconds; 'claude-maintenance status' shows who has paused" ;;
+  off)
+    if active; then write "$flag" "$(window)" "1 second ago"; fi
+    systemctl --user start --no-block "${units[@]}"
+    echo "maintenance off; starting the sessions that are not running" ;;
+  status)
+    if active; then echo "maintenance on until $(end)"; else echo "maintenance off"; fi
+    listeners ;;
+  active) active && end ;;
+  listen) name_ok "${2:-}"; listen "$2" "${3:-}" ;;
+  forget) name_ok "${2:-}"; rm -f "$dir/$2" "$dir/$2.pid" ;;
+  *) sed -n '2,10s/^# //p' "$0" >&2; exit 2 ;;
+esac
