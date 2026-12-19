@@ -10,6 +10,7 @@
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 flag="$HOME/.config/claude-maintenance"
+told="$HOME/.local/state/claude-maintenance/told"  # a file for each session told that it is on
 end_timer="$HOME/.config/systemd/user/claude-maintenance-end.timer"
 active() { [ -e "$flag" ] && [ "$(stat -c %Y "$flag")" -gt "$(date +%s)" ]; }
 end() { date -r "$flag" '+%a %F %H:%M'; }
@@ -39,12 +40,35 @@ disarm_end() {
   systemctl --user daemon-reload
 }
 
+# Tells a session once that maintenance is on and once that it is over; nothing with any other prompt.
+hook() {
+  local id= event= marker steps
+  if [ ! -t 0 ]; then
+    { read -r id; read -r event; } < <(jq -r '.session_id // "", .hook_event_name // ""') || true
+  fi
+  [[ $id =~ ^[A-Za-z0-9-]+$ ]] || id=unknown
+  marker="$told/$id"
+  if active; then
+    # at a SessionStart always: a resumed or compacted session may not know it any more
+    if [ -e "$marker" ] && [ "$event" != SessionStart ]; then return; fi
+    mkdir -p "$told"; touch "$marker"
+    echo "Maintenance until $(date -r "$flag" '+%a %H:%M'): wrap up, commit, pause; start nothing new unless the" \
+      "user asks, until told it's over."
+    steps="${CLAUDE_PROJECT_DIR:-.}/.claude/maintenance.md"
+    if [ -r "$steps" ]; then cat "$steps"; fi
+  elif [ -e "$marker" ]; then
+    rm -f "$marker"
+    echo "Maintenance over: resume."
+  fi
+}
+
 case "${1:-status}" in
   on)
     hours=${2:-4}
     [[ $hours =~ ^[1-9][0-9]{0,3}$ ]] || { echo "HOURS must be a whole number from 1 to 9999" >&2; exit 2; }
     touch -d "+$hours hours" "$flag"
     arm_end
+    if [ -d "$told" ]; then find "$told" -type f -mtime +7 -delete; fi  # sessions that never came back
     sync "$flag" "$end_timer"  # a restart right after this must not lose it
     echo "maintenance on until $(end); running sessions are told to pause with their next prompt"
     echo "before you restart the machine, wait until each says in its chat that it has paused" ;;
@@ -55,12 +79,6 @@ case "${1:-status}" in
     echo "maintenance off; starting the sessions that are not running (if their claude-autostart is on)" ;;
   status) if active; then echo "maintenance on until $(end)"; else echo "maintenance off"; fi ;;
   active) active && end ;;
-  hook)
-    if active; then
-      echo "Maintenance is on until $(end): wrap up, commit, then pause. Only what the user asks for directly still" \
-        "gets done; a scheduled prompt gets a one-line answer. A prompt without this line means it is over: resume."
-      steps="${CLAUDE_PROJECT_DIR:-.}/.claude/maintenance.md"
-      if [ -r "$steps" ]; then cat "$steps"; fi
-    fi ;;
+  hook) hook ;;
   *) sed -n '2,7s/^# //p' "$0" >&2; exit 2 ;;
 esac

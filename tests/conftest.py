@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -49,12 +50,20 @@ esac""",
         lines = log.read_text().splitlines() if log.exists() else []
         return [line for line in lines if line.startswith(verb + " ")]
 
-    def run(self, command: str, *args: str) -> subprocess.CompletedProcess[str]:
+    def run(self, command: str, *args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
         cmd = [str(self.bin / command), *args]
-        return subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=5)
+        return subprocess.run(
+            cmd, env=self.env, input=stdin, capture_output=True, text=True, timeout=5
+        )
 
     def maintenance(self, *args: str) -> subprocess.CompletedProcess[str]:
         return self.run("claude-maintenance", *args)
+
+    def hook(self, session: str = "a", event: str = "UserPromptSubmit") -> str:
+        stdin = json.dumps({"session_id": session, "hook_event_name": event})
+        r = self.run("claude-maintenance", "hook", stdin=stdin)
+        assert r.returncode == 0 and r.stderr == ""
+        return r.stdout
 
     def run_out(self) -> None:
         """Let the maintenance window end by time."""
