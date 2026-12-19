@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Links the commands and the end-of-maintenance service of this repo into place. Safe to run again. The timers are
-# claude-autostart's: set up your sessions (README.md), then run `claude-autostart on`.
+# claude-autostart's: `claude-autostart add` sets up a session.
 # A different file that is already there is kept as NAME.before-claude-sessions.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")" && pwd -P)

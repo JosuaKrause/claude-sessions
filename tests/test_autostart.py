@@ -1,3 +1,4 @@
+import pytest
 from conftest import Home
 
 
@@ -42,3 +43,58 @@ def test_unknown_names_and_commands_change_nothing(home: Home) -> None:
     assert home.run("claude-autostart", "on", "alpha", "x").returncode == 2
     assert home.run("claude-autostart", "nope").returncode == 2
     assert home.calls("enable") == []
+
+
+def service(home: Home, name: str) -> str:
+    return (home.path / f".config/systemd/user/claude-{name}.service").read_text()
+
+
+def test_add_update_remove(home: Home) -> None:
+    for name in ("one", "two"):
+        (home.path / name).mkdir()
+    one, two = str(home.path / "one"), str(home.path / "two")
+    r = home.run("claude-autostart", "add", "bot", one, """It's "5%" of $HOME\\x\nnext""")
+    assert (
+        r.returncode == 0
+        and "bot: on, next look tomorrow" in r.stdout
+        and "add the hook" in r.stdout
+    )
+    start = f'/claude-start-session bot "{one}" "It\'s \\"5%%\\" of $$HOME\\\\x\\nnext"\n'
+    assert service(home, "bot").endswith(start) and "NAME" not in service(home, "bot")
+    assert f'/claude-session-absent bot "{one}"\n' in service(home, "bot")
+    assert home.run("claude-autostart", "add", "bot", one, "again").returncode == 2
+
+    unit = home.path / ".config/systemd/user/claude-bot.service"
+    unit.write_text(unit.read_text().replace("session bot ", "session bot-1 ") + "#mine\n")
+    assert home.run("claude-autostart", "update", "bot", two, "new").returncode == 0
+    assert service(home, "bot").endswith(f'/claude-start-session bot-1 "{two}" "new"\n#mine\n')
+
+    assert home.run("claude-autostart", "remove", "bot").returncode == 0
+    assert home.calls("stop") == ["stop claude-bot.timer"]
+    assert "bot" not in home.run("claude-autostart").stdout and not unit.exists()
+    assert home.run("claude-autostart", "add", "bot", one, "back").returncode == 0
+
+
+def test_update_without_values_opens_an_editor(home: Home) -> None:
+    home.run("claude-autostart", "update", "alpha")
+    assert home.calls("edit") == ["edit --full claude-alpha.service"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["add", "bad name", ".", "x"],
+        ["add", "maintenance-end", ".", "x"],
+        ["add", "new", "/no/such/folder", "x"],
+        ["add", "new", ".", ""],
+        ["add", "new", "."],
+        ["update", "unknown", ".", "x"],
+        ["remove", "unknown"],
+        ["remove"],
+    ],
+)
+def test_wrong_input_changes_nothing(home: Home, args: list[str]) -> None:
+    units = home.path / ".config/systemd/user"
+    before = sorted(units.iterdir())
+    assert home.run("claude-autostart", *args).returncode == 2
+    assert sorted(units.iterdir()) == before and home.calls("enable") == []

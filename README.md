@@ -7,10 +7,10 @@ project. Please read the [limitations](#limitations) first.
 | File | What it does |
 |---|---|
 | `bin/claude-maintenance` | Maintenance mode on/off, and the hook that tells running sessions |
-| `bin/claude-autostart` | Sets up or stops the automatic start, for all sessions or one |
+| `bin/claude-autostart` | Adds, changes and removes sessions, and switches their automatic start on and off |
 | `bin/claude-session-absent` | Run by the services before a start: no second session, none during maintenance |
 | `bin/claude-start-session` | Starts a background session in a folder once the network is up, unless one is there |
-| `examples/` | A service and a timer to copy for each session |
+| `examples/` | The service and timer that `claude-autostart add` starts from |
 | `systemd/` | The service that starts missing sessions at the end of maintenance |
 | `install.sh` | Links the commands into `~/.local/bin` and that service into `~/.config/systemd/user` |
 
@@ -21,16 +21,25 @@ Linux with systemd user services, bash, GNU coreutils, `curl`, `jq`, and a signe
 
 ## Setup
 
-1. Run `./install.sh`.
-2. For each session, copy both files from `examples/` to `~/.config/systemd/user/`, with `NAME` in the file names
-   replaced by the session's name. In the files, set the name, the project folder and the start prompt.
-3. Run `systemctl --user daemon-reload && claude-autostart on`.
-4. If the session should pause for maintenance, add [the hook](#telling-running-sessions) to its project.
+    ./install.sh
+    claude-autostart add mybot ~/workspace/mybot "Read TASKS.md and follow it."
 
-Your service files stay outside this repo, so updating it doesn't touch them. Keep a backup of them. For sessions
-to start at boot, before you sign in, run `loginctl enable-linger` once.
+That starts the session `mybot` now and whenever it's gone. If it should pause for maintenance, add
+[the hook](#telling-running-sessions) to its project. For sessions to start at boot, before you sign in, run
+`loginctl enable-linger` once.
 
-## Automatic start
+## Sessions
+
+    claude-autostart add NAME FOLDER PROMPT     # set up a new session and start it
+    claude-autostart update NAME FOLDER PROMPT  # another folder or prompt, from its next start on
+    claude-autostart update NAME                # change anything else, in an editor
+    claude-autostart remove NAME                # no automatic start any more; a running session keeps running
+
+Each session is a `claude-NAME.service` and a `claude-NAME.timer` in `~/.config/systemd/user`, outside this repo, so
+updating the repo doesn't touch them. Keep a backup. In the editor you can add conditions, for example to start
+only if a file exists, and folders to its `PATH`.
+
+### Automatic start on and off
 
     claude-autostart                # status: which sessions start by themselves, and the next look
     claude-autostart on [NAME...]   # set up; also starts a missing session right away
@@ -47,7 +56,15 @@ there is no network, or a condition in its service file isn't met.
 
     claude-maintenance on [HOURS]   # 4 by default; ends by itself, also across reboots
     claude-maintenance off
-    claude-maintenance status       # also: who was told, who has paused, and whether all have
+    claude-maintenance status       # also shows the running sessions
+    claude-maintenance wait         # until all have paused; fails if maintenance is off or ends
+
+    $ claude-maintenance status
+    maintenance on until Sat 2026-12-19 10:35
+      ✅ mybot     paused
+      ⏳ reviewer  wrapping up
+      📨 research  not told yet
+      ➖ scratch   not part of it
 
 While it's on, no session is started. When it ends, by `off` or by time, the missing sessions are started if
 their automatic start is on; for the end by time, `on` writes `claude-maintenance-end.timer`.
@@ -66,12 +83,12 @@ paused, it runs `claude-maintenance paused`; that is all it has to do. That it w
 What each session knows is in `~/.local/state/claude-maintenance/sessions/`, with the id of the maintenance window: if one
 window ended and another began since the last prompt, the new one is told. A new session, also after `/clear`, is told. The
 same command as a `SessionStart` hook tells a session again after it was resumed or compacted.
-Sessions of other projects hear nothing; `status` lists them as not part of maintenance.
+Sessions of other projects hear nothing.
 
 A project can add its own steps in `.claude/maintenance.md` (optional); they come with the first message.
 
-**On doesn't mean safe to restart:** wrapping up can take a while, half an hour with many agents. Wait until
-`claude-maintenance status` says that all have paused.
+**On doesn't mean safe to restart:** wrapping up can take a while, half an hour with many agents, and a session is
+only told with its next prompt. So: `claude-maintenance on && claude-maintenance wait && sudo reboot`.
 
 ## Changing something
 

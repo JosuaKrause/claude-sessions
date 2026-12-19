@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # usage: claude-autostart [status] | on [NAME...] | off [NAME...] | start
+#        claude-autostart add NAME FOLDER PROMPT | update NAME [FOLDER PROMPT] | remove NAME
 # Sets up or stops the automatic start of the Claude sessions (after a boot, then hourly).
-# NAME: every claude-NAME.timer in ~/.config/systemd/user (see README.md); without one, all of them.
-# on: also starts a missing session right away. off: running sessions keep running.
+# on: also starts a missing session right away. off: running sessions keep running. Without NAME: all.
 # start: start missing sessions now, where the automatic start is on.
+# add: a new session, switched on. update: for the next start; without FOLDER and PROMPT in an editor.
+# remove: no automatic start any more; a running session keeps running.
 # For a break that ends by itself use claude-maintenance.
+#
+# A session is a claude-NAME.service and a claude-NAME.timer in ~/.config/systemd/user.
 set -euo pipefail
 units="$HOME/.config/systemd/user"
+examples=$(dirname "$(dirname "$(readlink -f "$0")")")/examples
+fail() { echo "$1" >&2; exit 2; }
 names() {
   local f
   for f in "$units"/claude-*.timer; do
@@ -14,11 +20,13 @@ names() {
     case $f in "*" | maintenance-end) ;; *) echo "$f" ;; esac  # "*": there are none
   done
 }
+known() { names | grep -qxF -- "$1"; }
+need() { known "$1" || fail "no such session: $1 (known: $(names | xargs))"; }
 is_on() { systemctl --user is-enabled --quiet "claude-$1.timer" 2>/dev/null; }
 
 status() {
   local n next
-  [ -n "$(names)" ] || echo "no sessions set up yet; see README.md"
+  [ -n "$(names)" ] || echo "no sessions set up yet; see claude-autostart add"
   for n in $(names); do
     if is_on "$n"; then
       next=$(systemctl --user show -p NextElapseUSecRealtime --value "claude-$n.timer")
@@ -29,23 +37,85 @@ status() {
     echo "maintenance until $until: nothing is started before that"
   fi
 }
+on() { systemctl --user enable --now "claude-$1.timer"; }
+off() {  # stop first: 'disable --now' can leave the timer "failed"
+  if is_on "$1"; then
+    systemctl --user stop "claude-$1.timer"
+    systemctl --user disable "claude-$1.timer"
+  fi
+}
+
+# TEXT as one argument of a command in a service file.
+quoted() {
+  local s=$1
+  s=${s//'\'/'\\'}; s=${s//'"'/'\"'}; s=${s//'%'/'%%'}; s=${s//'$'/'$$'}; s=${s//$'\n'/'\n'}
+  printf '"%s"' "$s"
+}
+# Copies a service file from stdin to stdout with another folder and prompt; the rest stays as it is.
+with() {
+  local session=$1 folder=$2 prompt=$3 line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+      WorkingDirectory=*) printf '%s\n' "WorkingDirectory=${folder//'%'/'%%'}" ;;
+      ExecCondition=*/claude-session-absent\ *) printf '%s\n' "${line%%/claude-session-absent *}/claude-session-absent $session $(quoted "$folder")" ;;
+      ExecStart=*/claude-start-session\ *) printf '%s\n' "${line%%/claude-start-session *}/claude-start-session $session $(quoted "$folder") $(quoted "$prompt")" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done
+}
+folder() { (cd "$1" 2>/dev/null && pwd -P) || fail "no such folder: $1"; }
+mentions_hook() { grep -qs 'claude-maintenance hook' "$1"/.claude/settings{,.local}.json; }
+
+add() {
+  local name=$1 dir prompt=$3 service="$units/claude-$1.service"
+  [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && $name != maintenance-end ]] || fail "NAME: letters, digits, - and _ only"
+  if known "$name" || [ -e "$service" ]; then fail "$name exists already; use update or remove"; fi
+  [ -n "$prompt" ] || fail "PROMPT is empty"
+  dir=$(folder "$2")
+  mkdir -p "$units"
+  sed "s/NAME/$name/g" "$examples/claude-NAME.service" | with "$name" "$dir" "$prompt" >"$service"
+  sed "s/NAME/$name/g" "$examples/claude-NAME.timer" >"$units/claude-$name.timer"
+  systemctl --user daemon-reload
+  on "$name"
+  mentions_hook "$dir" || echo "to let it pause for maintenance, add the hook to $dir/.claude/settings.json (README.md)"
+}
+update() {
+  local name=$1 dir service="$units/claude-$1.service" session
+  need "$name"
+  if [ $# -eq 1 ]; then systemctl --user edit --full "claude-$name.service"; return; fi
+  [ -n "$3" ] || fail "PROMPT is empty"
+  dir=$(folder "$2")
+  # the session can have another name than its service
+  session=$(sed -n 's|^ExecStart=.*/claude-start-session \([^ ]*\) .*|\1|p' "$service")
+  [ -n "$session" ] || fail "$service doesn't run claude-start-session; change it by hand"
+  with "$session" "$dir" "$3" <"$service" >"$service.new"
+  mv -T "$service.new" "$service"
+  systemctl --user daemon-reload
+  echo "$name: updated for its next start; a running session goes on as it is"
+}
+remove() {
+  local service="$units/claude-$1.service"
+  need "$1"
+  off "$1"
+  rm "$units/claude-$1.timer"
+  if [ -e "$service" ]; then mv -T "$service" "$service.removed"; fi
+  systemctl --user daemon-reload
+  echo "$1: removed; a running session goes on. Its settings are kept in $service.removed"
+}
 
 command=${1:-status}; shift || true
+case $command:$# in
+  add:3) add "$@"; status; exit ;;
+  update:1 | update:3) update "$@"; exit ;;
+  remove:1) remove "$1"; exit ;;
+esac
 chosen=("$@"); [ $# -gt 0 ] || mapfile -t chosen < <(names)
-for n in "${chosen[@]}"; do
-  names | grep -qxF -- "$n" || { echo "no such session: $n (known: $(names | xargs))" >&2; exit 2; }
-done
 case $command in
   status) status ;;
-  on) for n in "${chosen[@]}"; do systemctl --user enable --now "claude-$n.timer"; done; status ;;
-  off)  # stop first: 'disable --now' removes the file before stopping, and the timer ends up "failed"
-    for n in "${chosen[@]}"; do
-      if is_on "$n"; then
-        systemctl --user stop "claude-$n.timer"
-        systemctl --user disable "claude-$n.timer"
-      fi
-    done
+  on | off)
+    for n in "${chosen[@]}"; do need "$n"; done
+    for n in "${chosen[@]}"; do "$command" "$n"; done
     status ;;
   start) for n in "${chosen[@]}"; do if is_on "$n"; then systemctl --user start --no-block "claude-$n.service"; fi; done ;;
-  *) sed -n '2,8s/^# //p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,10s/^# //p' "$0" >&2; exit 2 ;;
 esac

@@ -111,29 +111,54 @@ def status(home: Home) -> list[str]:
 
 
 @needs_jq
-def test_status_shows_who_was_told_and_who_has_paused(home: Home) -> None:
+def test_status_shows_every_session(home: Home) -> None:
     worktree = str(home.path / "project/.claude/worktrees/x")
-    home.live({"sessionId": "a"}, {"sessionId": "b", "cwd": worktree})
+    home.live({"sessionId": "a"}, {"sessionId": "bbb", "cwd": worktree, "status": "busy"})
+    assert status(home) == ["💤 a    idle", "🟢 bbb  working"]
     home.maintenance("on")
-    soon = "not told yet (comes with its next prompt), idle"
-    assert status(home) == [f"a: {soon}", f"b: {soon}", "not all have paused yet"]
+    assert status(home) == ["📨 a    not told yet", "📨 bbb  not told yet"]
     home.hook("a")
-    home.hook("b")
-    assert home.paused("b") == ""
-    assert status(home) == [
-        "a: told, not paused yet, idle",
-        "b: paused, idle",
-        "not all have paused yet",
-    ]
+    home.hook("bbb")
+    assert home.paused("bbb") == ""
+    assert status(home) == ["⏳ a    wrapping up", "⏳ bbb  paused, still busy"]
     home.paused("a")
-    assert status(home)[-1] == "all have paused"
+    home.live({"sessionId": "a"}, {"sessionId": "bbb"})
+    assert status(home) == ["✅ a    paused", "✅ bbb  paused", "all have paused"]
     assert home.hook("a") == ""  # a paused session isn't told again
-    home.live({"sessionId": "a", "status": "busy"})
-    assert status(home) == ["a: paused, busy", "not all have paused yet"]
     home.maintenance("off")
-    assert status(home) == ["a: not told yet that it's over (comes with its next prompt), busy"]
     assert home.hook("a") == OVER
-    assert status(home) == ["a: told that it's over, busy"]
+    assert status(home) == ["💤 a    idle", "📨 bbb  not told yet that it's over"]
+
+
+@needs_jq
+def test_wait_until_all_have_paused(home: Home) -> None:
+    home.live({"sessionId": "a"})
+    r = home.maintenance("wait")
+    assert (r.returncode, r.stdout, r.stderr) == (1, "", "maintenance is off\n")
+    home.maintenance("on")
+    home.hook()
+    # the second look finds it paused
+    home.fake("sleep", "CLAUDE_CODE_SESSION_ID=a claude-maintenance paused")
+    r = home.maintenance("wait")
+    assert r.returncode == 0
+    assert r.stdout == "  ⏳ a  wrapping up\n  ✅ a  paused\nall have paused\n"
+
+
+@needs_jq
+def test_wait_gives_up_when_maintenance_ends(home: Home) -> None:
+    home.live({"sessionId": "a"})
+    home.maintenance("on")
+    home.fake("sleep", "claude-maintenance off")
+    r = home.maintenance("wait")
+    assert (r.returncode, r.stderr) == (1, "maintenance is off\n")
+
+
+@needs_jq
+def test_wait_goes_on_when_the_sessions_cannot_be_listed(home: Home) -> None:
+    home.maintenance("on")
+    home.fake("claude", "exit 1")
+    home.fake("sleep", "claude-maintenance off")
+    assert home.maintenance("wait").returncode == 1
 
 
 @needs_jq
@@ -144,9 +169,9 @@ def test_a_pause_counts_for_its_window_only(home: Home) -> None:
     home.paused()
     home.run_out()
     home.maintenance("on")
-    assert status(home)[0].startswith("a: not told yet")
+    assert status(home) == ["📨 a  not told yet"]
     assert home.hook() != ""
-    assert status(home)[0].startswith("a: told, not paused yet")
+    assert status(home) == ["⏳ a  wrapping up"]
 
 
 @needs_jq
@@ -163,9 +188,9 @@ def test_other_sessions_do_not_hold_it_up(home: Home) -> None:
         {"sessionId": "by hand", "cwd": "/elsewhere", "status": "busy"},
         {"sessionId": "gone", "pid": None},
     )
-    assert status(home) == []
+    assert status(home) == ["🟢 by hand  working"]
     home.maintenance("on")
-    assert status(home) == ["by hand: not part of maintenance, busy", "all have paused"]
+    assert status(home) == ["➖ by hand  not part of it", "all have paused"]
 
 
 def test_paused_is_for_claude(home: Home) -> None:
