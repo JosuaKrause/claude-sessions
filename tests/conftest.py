@@ -37,6 +37,7 @@ case $1 in
   enable) touch "$t" ;; disable) rm "$t" ;; is-enabled) [ -e "$t" ] ;; show) echo tomorrow ;;
 esac""",
         )
+        self.fake("claude", "echo '[]'")  # never the real one: 'on' runs it in the background
         inherited = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
         self.env = {
             **inherited,

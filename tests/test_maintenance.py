@@ -289,6 +289,73 @@ def test_log(home: Home) -> None:
     assert len(lines) == 5 and all(a.startswith(b) for a, b in zip(lines, expected, strict=True))
 
 
+def sender(home: Home, answer: str) -> None:
+    """Let a fake Claude list the sessions, and note and answer the call that sends the message."""
+    listing = (home.bin / "claude").read_text().removeprefix("#!/bin/sh\n")
+    sent = home.path / "sent"
+    home.fake(
+        "claude", f'if [ "$1" = -p ]; then echo "$*" >>\'{sent}\'; {answer}; exit; fi\n{listing}'
+    )
+
+
+def last_log(home: Home) -> str:
+    return home.maintenance("log").stdout.splitlines()[-1].split("  ")[1]
+
+
+def wait_for(home: Home, text: str) -> None:
+    for _ in range(100):
+        if text in home.maintenance("log").stdout:
+            return
+        time.sleep(0.05)
+    raise AssertionError(home.maintenance("log").stdout)
+
+
+@needs_jq
+def test_on_wakes_the_sessions_that_take_part_once(home: Home) -> None:
+    home.live({"sessionId": "a"}, {"sessionId": "gone", "pid": None})
+    home.live({"sessionId": "a", "name": "my bot 09:36"}, {"sessionId": "hand", "id": "by hand"})
+    sender(home, "echo OK")
+    home.maintenance("on")
+    wait_for(home, "sent a message to: my bot 09:36\n")
+    sent = (home.path / "sent").read_text()
+    assert "\nmy bot 09:36\nThe message is always: Maintenance was switched on: " in sent
+    assert "hand" not in sent
+    home.maintenance("on", "8")  # a new end time is no news
+    home.maintenance("off")
+    home.maintenance("wake")  # switched off before the message went out
+    assert (home.path / "sent").read_text() == sent
+
+
+@needs_jq
+@pytest.mark.parametrize("answer", ["echo no such session", "echo OK; exit 1", "exit 1"])
+def test_a_failed_message_only_shows_in_the_log(home: Home, answer: str) -> None:
+    home.live({"sessionId": "a"})
+    sender(home, answer)
+    r = home.maintenance("on")
+    assert r.returncode == 0 and r.stderr == ""
+    wait_for(home, "could not wake the sessions, they hear of it with their next prompt: ")
+    assert home.maintenance("active").returncode == 0
+    assert home.hook().startswith("Maintenance: ")
+
+
+@needs_jq
+def test_a_hanging_message_does_not_hold_up_the_switch(home: Home) -> None:
+    home.live({"sessionId": "a"})
+    sender(home, "sleep 4")
+    start = time.monotonic()
+    assert home.maintenance("on").returncode == 0  # would also wait for an open output
+    assert home.maintenance("off").returncode == 0
+    assert time.monotonic() - start < 3
+
+
+@needs_jq
+def test_waking_without_a_list_of_sessions(home: Home) -> None:
+    home.maintenance("on")
+    home.fake("claude", "exit 1")
+    assert home.maintenance("wake").returncode == 0
+    assert last_log(home) == "could not wake the sessions: cannot list them"
+
+
 def test_paused_is_for_claude(home: Home) -> None:
     assert home.maintenance("paused").returncode == 2
 

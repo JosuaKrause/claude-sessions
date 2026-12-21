@@ -235,8 +235,12 @@ Only [current sessions](#which-session-counts) are told, so a project's old sess
 
 A project can add its own steps in `.claude/maintenance.md` (optional); they come with the first message.
 
-**On doesn't mean safe to restart:** wrapping up can take a while, half an hour with many agents, and a session is
-only told with its next prompt. So: `claude-maintenance on && claude-maintenance wait && sudo reboot`.
+So that an idle session doesn't hear of it only at its next prompt, `on` also sends each session that takes part a message,
+which is a prompt too. Claude Code has no command for that, only a tool for Claude, so it takes a small Haiku call (about
+$0.001). It runs in the background and can't hold up or break the switch: if it fails, `claude-maintenance log` says so, and
+the sessions hear of it at their next prompt.
+
+**On doesn't mean safe to restart:** wrapping up can take a while, half an hour with many agents. So: `claude-maintenance on && claude-maintenance wait && sudo reboot`.
 
 ## Windows (WSL)
 
