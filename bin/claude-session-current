@@ -15,7 +15,7 @@ boot="$(cat /proc/sys/kernel/random/boot_id)-$(cut -d' ' -f22 /proc/1/stat)"
 ids() { cat "$records"/* 2>/dev/null | while read -r id b; do if [ "$b" = "$boot" ]; then echo "$id"; fi; done; }
 
 case "${1:-}:$#" in
-  :0) [ -n "${CLAUDE_JOB_DIR:-}" ] && ids | grep -qxF -- "${CLAUDE_JOB_DIR##*/}" ;;
+  :0) [ -n "${CLAUDE_JOB_DIR:-}" ] && grep -qxF -- "${CLAUDE_JOB_DIR##*/}" < <(ids) ;;  # a pipe would fail when grep stops at the first hit
   ids:1) ids ;;
   of:2)
     read -r id b 2>/dev/null <"$records/$2" && [ "$b" = "$boot" ] || exit 1

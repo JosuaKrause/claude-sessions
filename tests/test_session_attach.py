@@ -65,3 +65,16 @@ def test_passes_on_a_failure(home: Home) -> None:
 
 def test_needs_a_name(home: Home) -> None:
     assert home.run("claude-session-attach").returncode == 2
+
+
+def test_a_session_is_current_however_many_there_are(home: Home) -> None:
+    """The search ends at the first hit; the rest of the list must not make it fail then."""
+    home.run("claude-session-current", "set", "a", "first")
+    records = home.path / ".local/state/claude-sessions"
+    other = (records / "a").read_text().replace("first", "x" * 50)
+    for i in range(300):
+        (records / f"b{i}").write_text(other)
+    home.env["CLAUDE_JOB_DIR"] = "/jobs/first"
+    assert home.run("claude-session-current").returncode == 0
+    home.env["CLAUDE_JOB_DIR"] = "/jobs/old"
+    assert home.run("claude-session-current").returncode == 1

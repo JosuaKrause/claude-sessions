@@ -20,7 +20,7 @@ names() {
     case $f in "*" | maintenance-end) ;; *) echo "$f" ;; esac  # "*": there are none
   done
 }
-known() { names | grep -qxF -- "$1"; }
+known() { grep -qxF -- "$1" < <(names); }  # a pipe would fail when grep stops at the first hit
 need() { known "$1" || fail "no such session: $1 (known: $(names | xargs))"; }
 is_on() { systemctl --user is-enabled --quiet "claude-$1.timer" 2>/dev/null; }
 
