@@ -2,8 +2,8 @@
 # usage: claude-maintenance on [HOURS] | off | status | wait | log | active
 # While on, the services don't start the sessions (claude-session-absent). It ends by itself after HOURS
 # (default 4), also across reboots; at the end, or at 'off', the missing sessions are started.
-# Running sessions keep running; the current ones (claude-session-current) are told to pause, idle ones
-# are woken for it by a small Haiku call in the background (see wake); if that fails, 'log' says so.
+# Running sessions keep running; the current ones (claude-session-current) are told to pause and later to resume,
+# idle ones are woken for it by a small Haiku call in the background (see wake); if that fails, 'log' says so.
 # status: also shows the running sessions. wait: the same until all have paused, or after 'off' until all know.
 # log: when it was switched on and off. active: for scripts; exit 0 and print the end time while on, 1 otherwise.
 # hook: for a project's .claude/settings.json (see README.md), not to be run by hand. paused: run by Claude once it has paused.
@@ -84,30 +84,34 @@ takes_part() {
     grep -qs 'claude-maintenance hook' "${2%%/.claude/worktrees/*}"/.claude/settings{,.local}.json
 }
 
-# Sends the sessions that take part a message, so that an idle one doesn't wait for its next prompt to hear of
-# maintenance. Claude Code has no command for that, only a tool for Claude, so a small model sends it.
-# Only a convenience: runs detached, and whatever goes wrong only ends up in the log. The hook tells them anyway.
+# Sends the sessions that take part a message, so that an idle one doesn't wait for its next prompt to hear that
+# maintenance is on ('wake on') or over ('wake over', only those that were told it's on). Claude Code has no command for that, only a tool for Claude, so a small model sends it.
+# Only a convenience: it comes last or runs detached, and whatever goes wrong only ends up in the log. The hook tells them anyway.
 wake() {
-  local live id name cwd names=() out
+  local live id session name cwd names=() out
   live=$(timeout 30 claude agents --json 2>/dev/null) || { write_log "could not wake the sessions: cannot list them"; return 0; }
-  while IFS=$'\t' read -r id name cwd; do
+  while IFS=$'\t' read -r id session name cwd; do
+    if [ "$1" = over ] && [[ ! $(known "$session") =~ ^(on|paused)" " ]]; then continue; fi
     if takes_part "$id" "$cwd"; then names+=("$name"); fi
-  done < <(jq -r '.[] | select(.pid != null) | [.id // "?", .name // .sessionId, .cwd // "?"] | @tsv' <<<"$live")
-  if [ ${#names[@]} = 0 ] || ! active >/dev/null; then return 0; fi
+  done < <(jq -r '.[] | select(.pid != null) | [.id // "?", .sessionId, .name // .sessionId, .cwd // "?"] | @tsv' <<<"$live")
+  if [ ${#names[@]} = 0 ] || [ "$(active && echo on || echo over)" != "$1" ]; then return 0; fi  # switched meanwhile
   if out=$(cd "${log%/*}" && timeout 90 claude -p --model haiku --name claude-maintenance \
     --tools SendMessage --allowedTools SendMessage --setting-sources "" --strict-mcp-config \
     --no-session-persistence --max-budget-usd 0.10 \
     --system-prompt "You deliver messages. Do exactly what is asked, nothing else." \
     "Call SendMessage once for each of these names, with the name as 'to', exactly as written:
 $(printf '%s\n' "${names[@]}")
-The message is always: $wake_message
+The message is always: ${wake_message[$1]}
 Don't try again if one fails. Then answer only with OK if all were sent, otherwise with the error." </dev/null 2>&1) &&
     [[ $out =~ ^OK\.?$ ]]; then write_log "sent a message to: $(printf '%s, ' "${names[@]}" | sed 's/, $//')"
   else write_log "could not wake the sessions, they hear of it with their next prompt: $(tr '\n' ' ' <<<"${out:-no answer in time}" | cut -c1-200)"
   fi
 }
 # In the middle of work the hook doesn't run for a message, so this says all that is needed.
-wake_message="Maintenance was switched on: wrap up, commit, pause, then run 'claude-maintenance paused'."
+declare -A wake_message=(
+  [on]="Maintenance was switched on: wrap up, commit, pause, then run 'claude-maintenance paused'."
+  [over]="Maintenance is over: resume your work."
+)
 
 # The current sessions, and others only while they work, with an icon; $blink before a dot that 'wait' lets blink. The icons mean the same
 # whether maintenance is on or off: 🟢 works as usual, 🟡 in between, 🔴 not told yet, 💤 does nothing.
@@ -198,13 +202,14 @@ case "${1:-status}" in
     if [ -d "$sessions" ]; then find "$sessions" -type f -mtime +7 -delete; fi  # sessions that never came back
     sync "$flag" "$end_timer"  # a restart right after this must not lose it
     # detached, with nothing to wait for: the switch must work whatever happens to the message
-    if [ $was = off ]; then setsid "$0" wake </dev/null >/dev/null 2>&1 & fi
+    if [ $was = off ]; then setsid "$0" wake on </dev/null >/dev/null 2>&1 & fi
     echo "maintenance on until $(end); running sessions are told to pause"
     echo "before you restart the machine: claude-maintenance wait" ;;
   off)
     if active; then write_log off; fi
     rm -f "$flag"
     disarm_end
+    setsid "$0" wake over </dev/null >/dev/null 2>&1 &
     claude-autostart start
     echo "maintenance off; starting the sessions that are not running (if their claude-autostart is on)" ;;
   status)
@@ -215,11 +220,12 @@ case "${1:-status}" in
     if active; then exit 0; fi
     if [ -e "$flag" ]; then write_log "over, by time" "--reference=$flag"; rm "$flag"; fi
     disarm_end
-    claude-autostart start ;;
+    claude-autostart start
+    wake over ;;  # not detached: systemd ends what a service leaves running
   log) tail -n 20 "$log" 2>/dev/null || echo "nothing yet" ;;
   active) active && end ;;
   hook) hook ;;
   paused) paused ;;
-  wake) wake ;;  # run by 'on'
+  wake) [[ ${2:-} =~ ^(on|over)$ ]] || exit 2; wake "$2" ;;  # run by 'on' and 'off'
   *) sed -n '2,9s/^# //p' "$0" >&2; exit 2 ;;
 esac

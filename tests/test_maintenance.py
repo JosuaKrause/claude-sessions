@@ -322,8 +322,48 @@ def test_on_wakes_the_sessions_that_take_part_once(home: Home) -> None:
     assert "hand" not in sent
     home.maintenance("on", "8")  # a new end time is no news
     home.maintenance("off")
-    home.maintenance("wake")  # switched off before the message went out
+    home.maintenance("wake", "on")  # switched off before the message went out
     assert (home.path / "sent").read_text() == sent
+
+
+@needs_jq
+@pytest.mark.parametrize("by_time", [False, True])
+def test_the_end_wakes_only_the_sessions_that_were_told(home: Home, by_time: bool) -> None:
+    home.live({"sessionId": "a", "name": "told"}, {"sessionId": "b", "name": "not told"})
+    home.maintenance("on")
+    home.hook("a")
+    sender(home, "echo OK")
+    if by_time:
+        home.run_out()
+        home.maintenance("ended")
+        assert last_log(home) == "sent a message to: told"  # done when the service ends
+    else:
+        home.maintenance("off")
+        wait_for(home, "sent a message to: told\n")
+    sent = (home.path / "sent").read_text()
+    assert "\ntold\nThe message is always: Maintenance is over: " in sent and "not told" not in sent
+    assert home.hook("a") == OVER
+    home.maintenance("wake", "over")  # it knows by now
+    home.maintenance("on")
+    home.hook("a")
+    home.maintenance("wake", "over")  # switched on again before the message went out
+    assert (home.path / "sent").read_text().count("is over: ") == 1
+
+
+@needs_jq
+@pytest.mark.parametrize("end", ["off", "ended"])
+def test_a_failed_message_at_the_end_changes_nothing(home: Home, end: str) -> None:
+    home.live({"sessionId": "a"})
+    home.maintenance("on")
+    home.hook()
+    sender(home, "echo weekly limit; exit 1")
+    if end == "ended":
+        home.run_out()
+    r = home.maintenance(end)
+    assert r.returncode == 0 and r.stderr == ""
+    wait_for(home, "they hear of it with their next prompt: weekly limit")
+    assert home.maintenance("active").returncode == 1
+    assert home.hook() == OVER
 
 
 @needs_jq
@@ -352,7 +392,7 @@ def test_a_hanging_message_does_not_hold_up_the_switch(home: Home) -> None:
 def test_waking_without_a_list_of_sessions(home: Home) -> None:
     home.maintenance("on")
     home.fake("claude", "exit 1")
-    assert home.maintenance("wake").returncode == 0
+    assert home.maintenance("wake", "on").returncode == 0
     assert last_log(home) == "could not wake the sessions: cannot list them"
 
 
@@ -360,6 +400,6 @@ def test_paused_is_for_claude(home: Home) -> None:
     assert home.maintenance("paused").returncode == 2
 
 
-@pytest.mark.parametrize("args", ["on 0", "on x", "nope"])
+@pytest.mark.parametrize("args", ["on 0", "on x", "nope", "wake", "wake x"])
 def test_refuses_bad_arguments(home: Home, args: str) -> None:
     assert home.maintenance(*args.split()).returncode == 2
